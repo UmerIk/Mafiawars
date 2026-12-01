@@ -4,6 +4,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:google_fonts/google_fonts.dart';
 
+import '../../../../core/widgets/design/app_icon.dart';
+import '../../../../core/widgets/design/app_icon_button.dart';
 import '../../../audio/providers/audio_providers.dart';
 import '../../../game/domain/entities/game_room_entity.dart';
 import '../providers/in_person_providers.dart';
@@ -119,15 +121,19 @@ class _InPersonDigitalGameScreenState
         gameState.winningFaction != null) {
       final winner = gameState.winningFaction ?? 'TOWN';
       return Scaffold(
-        appBar: AppBar(title: Text('GAME OVER', style: GoogleFonts.cinzel())),
+        appBar: AppBar(
+          automaticallyImplyLeading: false,
+          leading: AppIconButton.routeBack(context),
+          title: Text('GAME OVER', style: GoogleFonts.cinzel()),
+        ),
         body: Center(
           child: Padding(
             padding: const EdgeInsets.all(24.0),
             child: Column(
               mainAxisAlignment: MainAxisAlignment.center,
               children: [
-                Icon(
-                  winner == 'MAFIA' ? Icons.security : Icons.stars,
+                AppIcon(
+                  winner == 'MAFIA' ? AppGlyph.agent : AppGlyph.star,
                   size: 80,
                   color: winner == 'MAFIA'
                       ? const Color(0xFFFF1E56)
@@ -174,11 +180,13 @@ class _InPersonDigitalGameScreenState
 
     return Scaffold(
       appBar: AppBar(
+        automaticallyImplyLeading: false,
+        leading: AppIconButton.routeBack(context),
         title: Text('FULL DIGITAL MODERATOR',
             style: GoogleFonts.cinzel(fontWeight: FontWeight.bold)),
         actions: [
           IconButton(
-            icon: const Icon(Icons.refresh, color: Colors.white70),
+            icon: const AppIcon(AppGlyph.refresh, color: Colors.white70),
             onPressed: () {
               ref.read(inPersonGameProvider.notifier).resetGame();
               context.go('/in_person');
@@ -250,9 +258,6 @@ class _InPersonDigitalGameScreenState
               ),
               child: Row(
                 children: [
-                  const Icon(Icons.volume_up,
-                      color: Colors.greenAccent, size: 20),
-                  const SizedBox(width: 10),
                   Expanded(
                     child: Text(
                       _getPhasePrompt(currentPhase),
@@ -303,10 +308,10 @@ class _InPersonDigitalGameScreenState
                         children: [
                           CircleAvatar(
                             radius: 22,
-                            backgroundColor: isAlive
-                                ? const Color(0xFFC70039)
-                                : Colors.grey,
-                            child: const Icon(Icons.person, color: Colors.white),
+                            backgroundColor:
+                                isAlive ? const Color(0xFFC70039) : Colors.grey,
+                            child: const AppIcon(AppGlyph.user,
+                                color: Colors.white),
                           ),
                           const SizedBox(height: 6),
                           Text(
@@ -321,7 +326,7 @@ class _InPersonDigitalGameScreenState
                           ),
                           const SizedBox(height: 4),
                           Text(
-                            isAlive ? 'ALIVE' : 'DEAD 💀',
+                            isAlive ? 'ALIVE' : 'DEAD',
                             style: TextStyle(
                               fontSize: 9,
                               color: isAlive
@@ -353,7 +358,7 @@ class _InPersonDigitalGameScreenState
                     backgroundColor: const Color(0xFFFF1E56),
                     padding: const EdgeInsets.symmetric(vertical: 16),
                   ),
-                  icon: const Icon(Icons.how_to_vote),
+                  icon: const AppIcon(AppGlyph.next),
                   label: const Text('END DISCUSSION & VOTE NOW'),
                 ),
               ),
@@ -367,7 +372,7 @@ class _InPersonDigitalGameScreenState
                     backgroundColor: const Color(0xFFFF1E56),
                     padding: const EdgeInsets.symmetric(vertical: 16),
                   ),
-                  icon: const Icon(Icons.gavel),
+                  icon: const AppIcon(AppGlyph.confirm),
                   label: Text(
                     _selectedTarget != null
                         ? 'CONFIRM ELIMINATE $_selectedTarget'
@@ -391,7 +396,7 @@ class _InPersonDigitalGameScreenState
                     backgroundColor: const Color(0xFFFF1E56),
                     padding: const EdgeInsets.symmetric(vertical: 16),
                   ),
-                  icon: const Icon(Icons.arrow_forward),
+                  icon: const AppIcon(AppGlyph.next),
                   label: Text(
                     _selectedTarget != null
                         ? 'CONFIRM TARGET $_selectedTarget'

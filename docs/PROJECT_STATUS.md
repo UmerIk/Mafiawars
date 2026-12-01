@@ -28,8 +28,8 @@ Current verification: all 94 tests pass, including 13 new fourth-row checks. The
 | Authentication | Anonymous sign-in, profiles, sign-out | “Google” button signs in anonymously as `Agent47`; Apple disabled |
 | Rooms | Create/join, slots, readiness, host transfer, start/leave/rematch | Concurrency and authorization need hardening |
 | Gameplay | Five roles, night actions, discussion, voting, victory/results | Host device advances phases; hidden-role trust needs validation |
-| Voice | LiveKit connection, mute, active speakers, test screen | External token function required; speakerphone action is boolean only |
-| Narration | Phase scripts, TTS, optional file/URL playback | No ElevenLabs API; no cache writer; local digital narration helper unused |
+| Voice | LiveKit connection, mute, active speakers, test screen | External token function required. Local playback mute includes remote tracks and narration. |
+| Narration | Phase scripts and bundled ElevenLabs playback | Generate recordings with the development command before building |
 | Social | Friend requests, accept/remove, search, direct text chat, invites/presence writes | Search bound suspect; presence incomplete; messages unbounded |
 | Incoming invites | Live records, working join action, local decline | Backend consumption/decline endpoint absent |
 | Dashboard | First-row layout, live friends/profile, room entry and message inbox | No result-based stats update found |

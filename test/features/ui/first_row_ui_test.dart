@@ -8,7 +8,11 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:my_flutter_app/core/design/app_assets.dart';
+import 'package:my_flutter_app/core/theme/app_colors.dart';
+import 'package:my_flutter_app/core/widgets/design/profile_header.dart';
+import 'package:my_flutter_app/core/widgets/design/app_sheet.dart';
 import 'package:my_flutter_app/core/router/app_router.dart';
 import 'package:my_flutter_app/features/auth/domain/entities/user_entity.dart';
 import 'package:my_flutter_app/features/auth/domain/repositories/auth_repository.dart';
@@ -18,6 +22,9 @@ import 'package:my_flutter_app/features/auth/presentation/providers/auth_provide
 import 'package:my_flutter_app/features/auth/presentation/providers/profile_form_provider.dart';
 import 'package:my_flutter_app/features/lobby/presentation/lobby_screen.dart';
 import 'package:my_flutter_app/features/social/domain/entities/friend_entity.dart';
+import 'package:my_flutter_app/features/game/domain/entities/game_room_entity.dart';
+import 'package:my_flutter_app/features/game/presentation/providers/game_providers.dart';
+import 'package:my_flutter_app/features/social/presentation/widgets/agent_presence_publisher.dart';
 import 'package:my_flutter_app/features/social/domain/entities/friend_request_entity.dart';
 import 'package:my_flutter_app/features/social/domain/repositories/social_repository.dart';
 import 'package:my_flutter_app/features/social/presentation/providers/social_providers.dart';
@@ -32,6 +39,12 @@ class _Auth extends Fake implements AuthRepository {
       avatarUrl: 'avatar_16',
       createdAt: DateTime(2026));
   bool failSave = false;
+  int googleSignIns = 0;
+  @override
+  Future<UserEntity?> signInWithGoogle() async {
+    googleSignIns++;
+    return user;
+  }
   int saves = 0;
   Completer<void>? saveGate;
   @override
@@ -53,6 +66,16 @@ class _Auth extends Fake implements AuthRepository {
 class _Social extends Fake implements SocialRepository {
   int invitesSent = 0;
   bool failInvite = false;
+  List<UserEntity> searchResults = [];
+  final presence = <String, Stream<UserEntity?>>{};
+  final publishedPresence = <String>[];
+
+  @override
+  Future<void> updateUserPresence(String status) async {
+    publishedPresence.add(status);
+  }
+  @override
+  Future<List<UserEntity>> searchUsers(String query) async => searchResults;
   @override
   Future<void> sendGameInvite(
       {required String friendUid,
@@ -65,7 +88,7 @@ class _Social extends Fake implements SocialRepository {
   @override
   Stream<List<Map<String, dynamic>>> getGameInvitesStream() => Stream.value([]);
   @override
-  Stream<UserEntity?> getUserStream(String uid) => Stream.value(null);
+  Stream<UserEntity?> getUserStream(String uid) => presence[uid] ?? Stream.value(null);
 }
 
 final _friends = List.generate(
@@ -88,7 +111,9 @@ Future<GlobalKey> _pump(WidgetTester tester, Widget screen, _Auth auth,
     {Size size = const Size(440, 956),
     double textScale = 1,
     bool useRouter = false,
-    _Social? social}) async {
+    _Social? social,
+    Stream<List<FriendRequestEntity>>? requests,
+    List<FriendEntity>? friends}) async {
   tester.view.physicalSize = size;
   tester.view.devicePixelRatio = 1;
   addTearDown(tester.view.resetPhysicalSize);
@@ -108,9 +133,9 @@ Future<GlobalKey> _pump(WidgetTester tester, Widget screen, _Auth auth,
       overrides: [
         authRepositoryProvider.overrideWithValue(auth),
         socialRepositoryProvider.overrideWithValue(social ?? _Social()),
-        friendsStreamProvider.overrideWith((ref) => Stream.value(_friends)),
+        friendsStreamProvider.overrideWith((ref) => Stream.value(friends ?? _friends)),
         pendingRequestsStreamProvider
-            .overrideWith((ref) => Stream.value(<FriendRequestEntity>[])),
+            .overrideWith((ref) => requests ?? Stream.value(<FriendRequestEntity>[])),
       ],
       child: RepaintBoundary(
           key: boundary,
@@ -167,6 +192,164 @@ Future<void> _preview(WidgetTester tester, GlobalKey key, String name) async {
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+  setUp(() => SharedPreferences.setMockInitialValues({}));
+
+  testWidgets('the Google button opens the dashboard for a returning profile',
+      (tester) async {
+    final auth = _Auth();
+    await _pump(tester, const AuthScreen(), auth, useRouter: true);
+    await tester.tap(find.text('Sign In With Google'));
+    await tester.pumpAndSettle();
+    expect(auth.googleSignIns, 1);
+    expect(find.text('Saved dashboard'), findsOneWidget);
+  });
+
+  testWidgets('active invites fill the route and provide a close action',
+      (tester) async {
+    await _pump(tester, const LobbyScreen(), _Auth());
+    await tester.tap(find.byTooltip('Active invitations'));
+    await tester.pumpAndSettle();
+    expect(tester.getSize(find.byType(AppSheet)).height, closeTo(956, 1));
+    await tester.tap(find.text('Close'));
+    await tester.pumpAndSettle();
+    expect(find.byType(AppSheet), findsNothing);
+  });
+
+  testWidgets('dashboard shows empty agent slots and opens the profile popup',
+      (tester) async {
+    final auth = _Auth();
+    final updates = StreamController<UserEntity?>.broadcast();
+    addTearDown(updates.close);
+    final social = _Social()..presence[auth.user.uid] = updates.stream;
+    await _pump(tester, const LobbyScreen(), auth, friends: [], social: social);
+    for (var slot = 0; slot < 5; slot++) {
+      expect(find.byKey(ValueKey('empty-agent-$slot')), findsOneWidget);
+    }
+    expect(find.text('Find your fellow agents'), findsNothing);
+    await tester.tap(find.descendant(
+        of: find.byType(ProfileHeader), matching: find.text('Hamza')));
+    await tester.pumpAndSettle();
+    expect(find.byType(UserProfileDialog), findsOneWidget);
+    expect(find.text('Edit Profile'), findsOneWidget);
+    updates.add(auth.user.copyWith(
+        gamesPlayed: 12, wins: 7, winsAsMafia: 3, winsAsCitizen: 4));
+    await tester.pumpAndSettle();
+    final profile = tester.widget<UserProfileDialog>(find.byType(UserProfileDialog));
+    expect(profile.gamesPlayed, 12);
+    expect(profile.winAsMafia, 3);
+    expect(profile.winAsCitizen, 4);
+    expect(profile.winRatio, '58%');
+    expect(find.byType(ProfileSetupScreen), findsNothing);
+  });
+
+  testWidgets('another agent’s profile shows their faction wins',
+      (tester) async {
+    final friend = UserEntity(
+      uid: 'other-agent',
+      displayName: 'PandaRed',
+      avatarUrl: 'avatar_7',
+      createdAt: DateTime(2026),
+      gamesPlayed: 9,
+      wins: 5,
+      winsAsMafia: 2,
+      winsAsCitizen: 3,
+    );
+    final social = _Social()..presence[friend.uid] = Stream.value(friend);
+    await _pump(tester, Builder(builder: (context) {
+      return Scaffold(
+        body: TextButton(
+          onPressed: () => UserProfileDialog.showAgent(
+            context,
+            uid: friend.uid,
+            displayName: friend.displayName,
+            avatarUrl: friend.avatarUrl,
+          ),
+          child: const Text('Open agent profile'),
+        ),
+      );
+    }), _Auth(), social: social);
+    await tester.tap(find.text('Open agent profile'));
+    await tester.pumpAndSettle();
+
+    final profile =
+        tester.widget<UserProfileDialog>(find.byType(UserProfileDialog));
+    expect(profile.gamesPlayed, 9);
+    expect(profile.winAsMafia, 2);
+    expect(profile.winAsCitizen, 3);
+    expect(profile.winRatio, '56%');
+  });
+
+  testWidgets('Apple sign in button signs in anonymously for testing',
+      (tester) async {
+    await _pump(tester, const AuthScreen(), _Auth());
+    expect(find.text('Sign In With Apple'), findsOneWidget);
+  });
+
+  testWidgets('Requests badge clears only when the pending list is viewed',
+      (tester) async {
+    final requests = StreamController<List<FriendRequestEntity>>();
+    addTearDown(requests.close);
+    await _pump(tester, const SocialScreen(), _Auth(), requests: requests.stream);
+
+    FriendRequestEntity request(String id) => FriendRequestEntity(
+          id: id,
+          senderId: id,
+          senderDisplayName: id,
+          senderAvatarUrl: 'avatar_16',
+          receiverId: 'self',
+          createdAt: DateTime(2026),
+        );
+    requests.add([request('First Agent'), request('Second Agent')]);
+    await tester.pumpAndSettle();
+    expect(find.text('2'), findsOneWidget);
+    expect(find.text('First Agent'), findsNothing);
+
+    await tester.tap(find.text('Requests'));
+    await tester.pumpAndSettle();
+    expect(find.text('2'), findsNothing);
+    expect(find.text('First Agent'), findsOneWidget);
+    expect(find.text('Second Agent'), findsOneWidget);
+
+    await tester.tap(find.text('Friends'));
+    requests.add([
+      request('First Agent'),
+      request('Second Agent'),
+      request('Third Agent'),
+    ]);
+    await tester.pumpAndSettle();
+    expect(find.text('1'), findsOneWidget);
+  });
+
+  testWidgets('An existing friend has no Add Friend action in search or profile',
+      (tester) async {
+    final social = _Social()
+      ..searchResults = [
+        UserEntity(
+          uid: _friends.first.uid,
+          displayName: _friends.first.displayName,
+          avatarUrl: _friends.first.avatarUrl,
+          createdAt: DateTime(2026),
+        ),
+      ];
+    await _pump(tester, const SocialScreen(), _Auth(), social: social);
+    await tester.enterText(find.byType(TextField), 'Agent');
+    await tester.pump(const Duration(milliseconds: 350));
+    await tester.pumpAndSettle();
+    expect(find.text('Friends'), findsNWidgets(2));
+    expect(find.text('Add Friend'), findsNothing);
+
+    await tester.tap(find.text('AgentX'));
+    await tester.pumpAndSettle();
+    expect(
+      find.descendant(
+        of: find.byType(UserProfileDialog),
+        matching: find.text('Friends'),
+      ),
+      findsOneWidget,
+    );
+    expect(find.text('Add Friend'), findsNothing);
+  });
+
   setUpAll(() async {
     await (FontLoader('MafiaInter')
           ..addFont(rootBundle.load('assets/fonts/Inter.ttf')))
@@ -246,8 +429,8 @@ void main() {
         useRouter: true);
     expect(find.text('Hamza'), findsOneWidget);
     await tester.enterText(find.byType(TextField), 'Updated name');
-    await tester.ensureVisible(find.text('Continue'));
-    await tester.tap(find.text('Continue'));
+    await tester.ensureVisible(find.text('Save'));
+    await tester.tap(find.text('Save'));
     await tester.pumpAndSettle();
     expect(auth.user.avatarUrl, 'avatar_16');
     expect(auth.user.displayName, 'Updated name');
@@ -352,6 +535,93 @@ void main() {
     await _pump(tester, const LobbyScreen(), _Auth(),
         size: const Size(320, 640), textScale: 1.5);
     expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('presence distinguishes a pushed lobby from a live match',
+      (tester) async {
+    final social = _Social();
+    final auth = _Auth();
+    final rooms = StreamController<GameRoomEntity?>.broadcast();
+    addTearDown(rooms.close);
+    final router = GoRouter(routes: [
+      GoRoute(path: '/', builder: (_, __) => const SizedBox.shrink()),
+      GoRoute(path: '/game/:id', builder: (_, __) => const SizedBox.shrink()),
+    ]);
+    addTearDown(router.dispose);
+    final lobby = GameRoomEntity(
+      roomId: 'room',
+      code: 'ABC123',
+      hostId: auth.user.uid,
+      createdAt: DateTime(2026),
+    );
+    await tester.pumpWidget(ProviderScope(
+      overrides: [
+        authRepositoryProvider.overrideWithValue(auth),
+        socialRepositoryProvider.overrideWithValue(social),
+        activeRoomStreamProvider('room').overrideWith((ref) => rooms.stream),
+        roomPlayersStreamProvider('room').overrideWith((ref) => Stream.value([
+              RoomPlayerEntity(
+                userId: auth.user.uid,
+                displayName: auth.user.displayName,
+                avatarUrl: '',
+                slotIndex: 0,
+                joinedAt: DateTime(2026),
+              ),
+            ])),
+      ],
+      child: AgentPresencePublisher(
+        router: router,
+        child: MaterialApp.router(routerConfig: router),
+      ),
+    ));
+    await tester.pumpAndSettle();
+    expect(social.publishedPresence, ['online']);
+
+    unawaited(router.push<void>('/game/room'));
+    await tester.pumpAndSettle();
+    rooms.add(lobby);
+    await tester.pumpAndSettle();
+    expect(social.publishedPresence, ['online']);
+
+    rooms.add(lobby.copyWith(status: GameRoomStatus.inGame));
+    await tester.pumpAndSettle();
+    expect(social.publishedPresence, ['online', 'in_game']);
+
+    rooms.add(lobby.copyWith(status: GameRoomStatus.completed));
+    await tester.pumpAndSettle();
+    expect(social.publishedPresence, ['online', 'in_game', 'online']);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('Agent Network updates and expires friend presence live',
+      (tester) async {
+    final friend = _friends.first;
+    final updates = StreamController<UserEntity?>.broadcast();
+    addTearDown(updates.close);
+    final social = _Social()..presence[friend.uid] = updates.stream;
+    await _pump(tester, const SocialScreen(), _Auth(),
+        social: social, friends: [friend]);
+    await tester.tap(find.text('Friends'));
+    await tester.pump();
+
+    UserEntity profile(String status, DateTime lastActive) => UserEntity(
+          uid: friend.uid,
+          displayName: friend.displayName,
+          avatarUrl: friend.avatarUrl,
+          createdAt: DateTime(2026),
+          userStatus: status,
+          lastActive: lastActive,
+        );
+
+    updates.add(profile('online', DateTime.now()));
+    await tester.pump();
+    expect(find.text('Online'), findsOneWidget);
+    updates.add(profile('in_game', DateTime.now().subtract(
+        const Duration(minutes: 1, seconds: 40))));
+    await tester.pump();
+    expect(find.text('In game'), findsOneWidget);
+    await tester.pump(const Duration(seconds: 21));
+    expect(find.text('Offline'), findsOneWidget);
   });
 
   testWidgets('a pending profile blocks direct lobby navigation',

@@ -7,6 +7,9 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:my_flutter_app/features/game/presentation/providers/day_game_provider.dart';
+import 'package:my_flutter_app/features/game/presentation/widgets/elimination_decision_dialog.dart';
+import 'package:my_flutter_app/features/game/presentation/widgets/game_results_view.dart';
 import 'package:my_flutter_app/core/widgets/design/design_components.dart';
 import 'package:my_flutter_app/features/audio/livekit_audio_service.dart';
 import 'package:my_flutter_app/features/audio/providers/audio_providers.dart';
@@ -14,7 +17,6 @@ import 'package:my_flutter_app/features/game/domain/entities/game_room_entity.da
 import 'package:my_flutter_app/features/game/domain/repositories/game_repository.dart';
 import 'package:my_flutter_app/features/game/presentation/providers/game_providers.dart';
 import 'package:my_flutter_app/features/game/presentation/widgets/day_game_view.dart';
-import 'package:my_flutter_app/features/game/presentation/providers/day_game_provider.dart';
 
 class _Game extends Fake implements GameRepository {
   bool fail = false;
@@ -41,23 +43,16 @@ class _Game extends Fake implements GameRepository {
 }
 
 class _Audio extends Fake implements LiveKitAudioService {
-  bool muted = false, speaker = true;
+  bool muted = false;
   int micCalls = 0;
   @override
   bool get isConnected => true;
   @override
   bool get isMuted => muted;
   @override
-  bool get isSpeakerphoneOn => speaker;
-  @override
   Future<void> toggleMicrophone() async {
     micCalls++;
     muted = !muted;
-  }
-
-  @override
-  Future<void> setSpeakerphoneEnabled(bool enabled) async {
-    speaker = enabled;
   }
 }
 
@@ -95,9 +90,7 @@ Widget _view(
         List<RoomPlayerEntity>? players,
         AsyncValue<List<RoomPlayerEntity>>? playersState,
         AsyncValue<Map<String, String>> votes = const AsyncData({}),
-        VoteDecision? decision,
         int seconds = 150,
-        VoidCallback? next,
         VoidCallback? advance}) =>
     DayGameView(
         room: _room(phase),
@@ -109,8 +102,6 @@ Widget _view(
         onLeave: () {},
         onChat: () {},
         onRetryPlayers: () {},
-        decision: decision,
-        onDismissDecision: next ?? () {},
         onAdvance: advance);
 final _roster = [
   ..._players.take(6),
@@ -121,7 +112,8 @@ Future<void> _pump(WidgetTester tester, Widget view,
     {Size size = const Size(440, 956),
     double scale = 1,
     _Game? game,
-    _Audio? audio}) async {
+    _Audio? audio,
+    _Audio? ghostAudio}) async {
   tester.view.physicalSize = size;
   tester.view.devicePixelRatio = 1;
   addTearDown(tester.view.resetPhysicalSize);
@@ -130,6 +122,12 @@ Future<void> _pump(WidgetTester tester, Widget view,
       overrides: [
         gameRepositoryProvider.overrideWithValue(game ?? _Game()),
         liveKitAudioServiceProvider.overrideWithValue(audio ?? _Audio()),
+        ghostAudioServiceProvider('room')
+            .overrideWith((ref) => ghostAudio ?? _Audio()),
+        isGhostAudioConnectedProvider('room')
+            .overrideWith((ref) => const Stream<bool>.empty()),
+        isGhostMicMutedProvider('room')
+            .overrideWith((ref) => const Stream<bool>.empty()),
         isAudioConnectedProvider
             .overrideWith((ref) => const Stream<bool>.empty()),
         isMicMutedProvider.overrideWith((ref) => const Stream<bool>.empty()),
@@ -149,10 +147,9 @@ Future<void> _pump(WidgetTester tester, Widget view,
       precacheImage(const AssetImage(AppAssets.avatars), context),
       precacheImage(const AssetImage(AppAssets.eliminationBlood), context),
       precacheImage(const AssetImage(AppAssets.eliminationJail), context),
-      precacheImage(const AssetImage(AppAssets.actionKnife), context),
-      precacheImage(const AssetImage(AppAssets.actionStethoscope), context),
-      precacheImage(const AssetImage(AppAssets.actionSyringe), context),
-      precacheImage(const AssetImage(AppAssets.actionSearch), context)
+      precacheImage(AssetImage(AppGlyph.agent.assetPath), context),
+      precacheImage(AssetImage(AppGlyph.confirm.assetPath), context),
+      precacheImage(AssetImage(AppGlyph.search.assetPath), context)
     ]);
   });
   await tester.pump();
@@ -180,8 +177,82 @@ void main() {
       ..addFont(rootBundle.load('assets/fonts/Inter.ttf'));
     final icons = FontLoader('MaterialIcons')
       ..addFont(rootBundle.load('fonts/MaterialIcons-Regular.otf'));
-    await Future.wait([font.load(), icons.load()]);
+    final displayFont = FontLoader('Cinzel')
+      ..addFont(rootBundle.load('assets/fonts/Cinzel.ttf'));
+    await Future.wait([font.load(), icons.load(), displayFont.load()]);
   });
+  testWidgets('Final Decision shows only the voters for the eliminated agent',
+      (tester) async {
+    final victim = _players[0];
+    final voter = _players[1];
+    await _pump(
+      tester,
+      Scaffold(
+        body: EliminationDecisionDialog(
+          decision: VoteElimination(
+              playerId: victim.userId, voterIds: [voter.userId]),
+          players: _players,
+        ),
+      ),
+      size: const Size(320, 640),
+      scale: 1.5,
+    );
+
+    expect(find.text('Final Decision'), findsOneWidget);
+    expect(find.text(victim.displayName), findsOneWidget);
+    expect(find.text(voter.displayName), findsOneWidget);
+    expect(find.text(_players[2].displayName), findsNothing);
+    expect(find.textContaining('1 vote against them'), findsOneWidget);
+    expect(find.bySemanticsLabel('Eliminated by vote'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+  for (final faction in ['TOWN', 'MAFIA']) {
+    testWidgets('results show the $faction winner and put their team first',
+        (tester) async {
+      final players = [
+        _players[0],
+        _players[1].copyWith(isAlive: false, eliminationType: 'disconnected'),
+      ];
+      tester.view.padding = const FakeViewPadding(top: 44);
+      addTearDown(tester.view.resetPadding);
+      var returned = false;
+      await _pump(
+        tester,
+        GameResultsView(
+          room: GameRoomEntity(
+            roomId: 'completed',
+            code: 'ABCDEF',
+            hostId: players[0].userId,
+            createdAt: players[0].joinedAt,
+            status: GameRoomStatus.completed,
+            phase: GamePhase.gameOver,
+            winningFaction: faction,
+            revealedRoles: {
+              players[0].userId: 'doctor',
+              players[1].userId: 'snitch',
+            },
+          ),
+          players: AsyncData(players),
+          onExit: () => returned = true,
+          onRetry: () {},
+        ),
+      );
+      final mafiaWon = faction == 'MAFIA';
+      final winner = find.text(mafiaWon ? 'MAFIA' : 'CIVILIANS');
+      final firstTeam = find.text(mafiaWon ? 'Team Mafia' : 'Team Civilians');
+      final secondTeam = find.text(mafiaWon ? 'Team Civilians' : 'Team Mafia');
+      expect(tester.getTopLeft(winner).dy, 44 + MafiaPage.topMargin);
+      expect(tester.getTopLeft(firstTeam).dy,
+          lessThan(tester.getTopLeft(secondTeam).dy));
+      expect(find.text('WON'), findsOneWidget);
+      expect(find.text('Doctor'), findsOneWidget);
+      expect(find.text('Snitch'), findsOneWidget);
+      expect(find.text('Disconnected'), findsOneWidget);
+      await _preview(tester, mafiaWon ? 'mafia-win' : 'civilians-win');
+      await tester.tap(find.text('Back To Lobby'));
+      expect(returned, isTrue);
+    });
+  }
   for (final size in [
     const Size(320, 640),
     const Size(440, 956),
@@ -196,16 +267,6 @@ void main() {
             phase: GamePhase.dayVoting,
             votes: const AsyncData({'p0': 'p2', 'p1': 'p3', 'p4': 'p3'}),
             seconds: 45),
-        'decision': _view(
-            phase: GamePhase.nightMafia,
-            decision: const VoteDecision(playerId: 'p7', voters: {
-              'p0': 'p7',
-              'p1': 'p7',
-              'p2': 'p7',
-              'p3': 'p7',
-              'p4': 'p7'
-            }),
-            seconds: 20),
         'eliminated-roster': _view(players: _roster),
         'eliminated-self': _view(players: dead),
       };
@@ -288,57 +349,52 @@ void main() {
     await tester.pump();
     expect(game.targets, isEmpty);
   });
-  testWidgets('eliminated self has no readiness, vote or microphone action',
+  testWidgets('fifth vote adds a +2 badge in the fourth avatar slot',
+      (tester) async {
+    final target = find.byKey(const ValueKey('vote_p5'));
+    for (final count in [4, 5]) {
+      await _pump(
+          tester,
+          _view(
+            phase: GamePhase.dayVoting,
+            votes: AsyncData({for (var i = 0; i < count; i++) 'p$i': 'p5'}),
+          ));
+      final badge = find.descendant(of: target, matching: find.text('+2'));
+      expect(badge, count == 5 ? findsOneWidget : findsNothing);
+      expect(find.descendant(of: target, matching: find.byType(AgentAvatar)),
+          findsNWidgets(5));
+    }
+  });
+  testWidgets('eliminated self can use Ghost mic and cannot vote',
       (tester) async {
     final dead = [..._roster];
-    dead[0] = dead[0].copyWith(isAlive: false);
+    dead[0] = dead[0].copyWith(isAlive: false, eliminationType: 'eliminated');
     final game = _Game();
     final audio = _Audio();
-    await _pump(tester, _view(players: dead), game: game, audio: audio);
+    final ghostAudio = _Audio();
+    await _pump(tester, _view(players: dead),
+        game: game, audio: audio, ghostAudio: ghostAudio);
     expect(find.textContaining('Ready to vote'), findsNothing);
-    await tester.tap(find.byTooltip('Microphone unavailable while eliminated'));
+    await tester.tap(find.byTooltip('Mute Ghost microphone'));
     await tester.pump();
     expect(audio.micCalls, 0);
+    expect(ghostAudio.micCalls, 1);
     await tester.pumpWidget(const SizedBox());
     await tester.pump();
     await _pump(tester, _view(phase: GamePhase.dayVoting, players: dead),
         game: game);
-    await tester.tap(find.byKey(const ValueKey('vote_p2')));
-    await tester.pump();
-    expect(game.targets, isEmpty);
+    expect(find.byKey(const ValueKey('vote_p2')), findsNothing);
     expect(find.text('Voting is read only for eliminated agents.'),
         findsOneWidget);
+    expect(game.targets, isEmpty);
   });
-  testWidgets('decision shows public voter identities and dismisses',
+  testWidgets('discussion shows the roster without gameplay popups',
       (tester) async {
-    var next = 0;
-    await _pump(
-        tester,
-        _view(
-            phase: GamePhase.nightMafia,
-            decision: const VoteDecision(
-                playerId: 'p7', voters: {'p0': 'p7', 'p1': 'p7'}),
-            next: () => next++));
-    expect(find.text('Has been eliminated due to 2 votes against them'),
-        findsOneWidget);
-    expect(find.text('Voted against them'), findsOneWidget);
-    await tester.drag(
-        find.byType(SingleChildScrollView).last, const Offset(0, -500));
-    await tester.pump();
-    await tester.tap(find.text('Continue to game'));
-    await tester.pump();
-    expect(next, 1);
-  });
-  testWidgets('tie or missing vote data does not invent a total',
-      (tester) async {
-    await _pump(tester,
-        _view(decision: const VoteDecision(playerId: null, voters: {})));
-    expect(find.text('No agent was eliminated in this vote.'), findsOneWidget);
-    await tester.pumpWidget(const SizedBox());
-    await tester.pump();
-    await _pump(tester,
-        _view(decision: const VoteDecision(playerId: 'p7', voters: {})));
-    expect(find.textContaining('Vote totals are unavailable'), findsOneWidget);
+    await _pump(tester, _view(players: _roster));
+    expect(find.text('Final Decision'), findsNothing);
+    expect(find.byTooltip('Agent briefing'), findsOneWidget);
+    expect(find.text('Continue to game'), findsNothing);
+    expect(find.text('Eliminated agents'), findsOneWidget);
   });
   testWidgets('loading and stream errors expose feedback', (tester) async {
     await _pump(tester, _view(playersState: const AsyncLoading()));
@@ -352,29 +408,6 @@ void main() {
             votes: AsyncError(Exception('offline'), StackTrace.current)));
     expect(find.text('Votes could not be loaded.'), findsOneWidget);
     expect(find.text('Retry'), findsOneWidget);
-  });
-  test(
-      'decision derives from published eliminated IDs and an observed voting transition',
-      () {
-    final before =
-        _room(GamePhase.dayVoting).copyWith(eliminatedPlayerIds: ['p6']);
-    final after =
-        _room(GamePhase.nightMafia).copyWith(eliminatedPlayerIds: ['p6', 'p7']);
-    final decision =
-        decisionFromTransition(before, after, {'p0': 'p7', 'p1': 'p7'})!;
-    expect(decision.playerId, 'p7');
-    expect(decision.count, 2);
-    expect(
-        decisionFromTransition(
-                before, after.copyWith(eliminatedPlayerIds: ['p6']), {})!
-            .playerId,
-        isNull);
-    expect(decisionFromTransition(_room(GamePhase.nightDoctor), after, {}),
-        isNull);
-    expect(
-        decisionFromTransition(
-            before, after.copyWith(status: GameRoomStatus.lobby), {}),
-        isNull);
   });
   test(
       'failed replacement vote keeps successful selection and disposed sends are safe',

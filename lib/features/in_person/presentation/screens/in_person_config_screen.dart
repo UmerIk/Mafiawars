@@ -3,6 +3,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:google_fonts/google_fonts.dart';
 
+import '../../../../core/widgets/design/app_icon.dart';
+import '../../../../core/widgets/design/app_icon_button.dart';
 import '../../domain/entities/in_person_game_config.dart';
 import '../providers/in_person_providers.dart';
 
@@ -96,6 +98,8 @@ class _InPersonConfigScreenState extends ConsumerState<InPersonConfigScreen> {
 
     return Scaffold(
       appBar: AppBar(
+        automaticallyImplyLeading: false,
+        leading: AppIconButton.routeBack(context),
         title: Text(
           widget.mode == InPersonGameMode.fullDigital
               ? 'DIGITAL MODERATOR SETUP'
@@ -122,8 +126,8 @@ class _InPersonConfigScreenState extends ConsumerState<InPersonConfigScreen> {
               ),
               child: Row(
                 children: [
-                  Icon(
-                    isValid ? Icons.check_circle : Icons.warning,
+                  AppIcon(
+                    isValid ? AppGlyph.confirm : null,
                     color: isValid ? Colors.greenAccent : Colors.redAccent,
                   ),
                   const SizedBox(width: 12),
@@ -188,7 +192,8 @@ class _InPersonConfigScreenState extends ConsumerState<InPersonConfigScreen> {
                   backgroundColor: const Color(0xFF1F2833),
                   label: Text(_playerNames[idx],
                       style: const TextStyle(color: Colors.white)),
-                  deleteIcon: const Icon(Icons.close, size: 16, color: Colors.white70),
+                  deleteIcon: const AppIcon(AppGlyph.remove,
+                      size: 16, color: Colors.white70),
                   onDeleted: () => _removePlayer(idx),
                 );
               }),
@@ -211,7 +216,7 @@ class _InPersonConfigScreenState extends ConsumerState<InPersonConfigScreen> {
                 mainAxisSize: MainAxisSize.min,
                 children: [
                   IconButton(
-                    icon: const Icon(Icons.remove, color: Colors.white70),
+                    icon: const AppIcon(AppGlyph.remove, color: Colors.white70),
                     onPressed: () {
                       if (_mafiaCount > 1) {
                         setState(() => _mafiaCount--);
@@ -222,7 +227,8 @@ class _InPersonConfigScreenState extends ConsumerState<InPersonConfigScreen> {
                       style: GoogleFonts.cinzel(
                           fontSize: 18, color: const Color(0xFFFF1E56))),
                   IconButton(
-                    icon: const Icon(Icons.add, color: Colors.white70),
+                    icon: const Text('Add',
+                        style: TextStyle(color: Colors.white70)),
                     onPressed: () {
                       if (_mafiaCount < 5) {
                         setState(() => _mafiaCount++);
@@ -268,7 +274,7 @@ class _InPersonConfigScreenState extends ConsumerState<InPersonConfigScreen> {
                 mainAxisSize: MainAxisSize.min,
                 children: [
                   IconButton(
-                    icon: const Icon(Icons.remove, color: Colors.white70),
+                    icon: const AppIcon(AppGlyph.remove, color: Colors.white70),
                     onPressed: () {
                       if (_civilianCount > 1) {
                         setState(() => _civilianCount--);
@@ -278,7 +284,8 @@ class _InPersonConfigScreenState extends ConsumerState<InPersonConfigScreen> {
                   Text('$_civilianCount',
                       style: GoogleFonts.cinzel(fontSize: 18, color: Colors.white)),
                   IconButton(
-                    icon: const Icon(Icons.add, color: Colors.white70),
+                    icon: const Text('Add',
+                        style: TextStyle(color: Colors.white70)),
                     onPressed: () {
                       setState(() => _civilianCount++);
                     },

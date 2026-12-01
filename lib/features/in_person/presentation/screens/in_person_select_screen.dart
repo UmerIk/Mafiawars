@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:google_fonts/google_fonts.dart';
 
+import '../../../../core/widgets/design/app_icon.dart';
 import '../../domain/entities/in_person_game_config.dart';
 import '../providers/in_person_providers.dart';
 
@@ -18,7 +19,7 @@ class InPersonSelectScreen extends ConsumerWidget {
         title: Text('IN-PERSON GAMEPLAY',
             style: GoogleFonts.cinzel(fontWeight: FontWeight.bold)),
         leading: IconButton(
-          icon: const Icon(Icons.arrow_back),
+          icon: const AppIcon(AppGlyph.back),
           onPressed: () => context.go('/lobby'),
         ),
       ),
@@ -57,7 +58,7 @@ class InPersonSelectScreen extends ConsumerWidget {
                       },
                       style: ElevatedButton.styleFrom(
                           backgroundColor: Colors.green),
-                      icon: const Icon(Icons.play_arrow),
+                      icon: const AppIcon(AppGlyph.next),
                       label: const Text('RESUME GAME'),
                     ),
                   ],
@@ -101,7 +102,7 @@ class InPersonSelectScreen extends ConsumerWidget {
                   children: [
                     Row(
                       children: [
-                        const Icon(Icons.psychology,
+                        const AppIcon(AppGlyph.agent,
                             size: 32, color: Color(0xFFFF1E56)),
                         const SizedBox(width: 12),
                         Expanded(
@@ -146,7 +147,7 @@ class InPersonSelectScreen extends ConsumerWidget {
                   children: [
                     Row(
                       children: [
-                        const Icon(Icons.assignment_ind,
+                        const AppIcon(AppGlyph.agent,
                             size: 32, color: Colors.amber),
                         const SizedBox(width: 12),
                         Expanded(

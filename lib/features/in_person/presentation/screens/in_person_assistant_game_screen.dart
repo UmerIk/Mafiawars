@@ -3,7 +3,10 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:google_fonts/google_fonts.dart';
 
+import '../../../../core/widgets/design/app_icon.dart';
+import '../../../../core/widgets/design/app_icon_button.dart';
 import '../../../game/domain/entities/game_room_entity.dart';
+import '../../../game/presentation/widgets/player_role_glyph.dart';
 import '../providers/in_person_providers.dart';
 
 class InPersonAssistantGameScreen extends ConsumerStatefulWidget {
@@ -77,11 +80,13 @@ class _InPersonAssistantGameScreenState
 
     return Scaffold(
       appBar: AppBar(
+        automaticallyImplyLeading: false,
+        leading: AppIconButton.routeBack(context),
         title: Text('MODERATOR ASSISTANT',
             style: GoogleFonts.cinzel(fontWeight: FontWeight.bold)),
         actions: [
           IconButton(
-            icon: const Icon(Icons.refresh, color: Colors.white70),
+            icon: const AppIcon(AppGlyph.refresh, color: Colors.white70),
             onPressed: () {
               ref.read(inPersonGameProvider.notifier).resetGame();
               context.go('/in_person');
@@ -105,7 +110,7 @@ class _InPersonAssistantGameScreenState
               ),
               child: Row(
                 children: [
-                  const Icon(Icons.assignment_ind, color: Colors.amber),
+                  const AppIcon(AppGlyph.agent, color: Colors.amber),
                   const SizedBox(width: 10),
                   Expanded(
                     child: Column(
@@ -165,7 +170,7 @@ class _InPersonAssistantGameScreenState
                         CircleAvatar(
                           radius: 16,
                           backgroundColor: _getRoleColor(role),
-                          child: Icon(_getRoleIcon(role),
+                          child: AppIcon(role.glyph,
                               size: 16, color: Colors.black),
                         ),
                         const SizedBox(width: 12),
@@ -221,7 +226,7 @@ class _InPersonAssistantGameScreenState
                 backgroundColor: const Color(0xFFFF1E56),
                 padding: const EdgeInsets.symmetric(vertical: 16),
               ),
-              icon: const Icon(Icons.fast_forward),
+              icon: const AppIcon(AppGlyph.next),
               label: Text(
                 'ADVANCE PHASE (${gameState.currentPhase.name.toUpperCase()})',
                 style: GoogleFonts.cinzel(fontWeight: FontWeight.bold),
@@ -244,20 +249,6 @@ class _InPersonAssistantGameScreenState
       case PlayerRole.civilian:
       default:
         return Colors.lightBlueAccent;
-    }
-  }
-
-  IconData _getRoleIcon(PlayerRole role) {
-    switch (role) {
-      case PlayerRole.mafia:
-        return Icons.security;
-      case PlayerRole.doctor:
-        return Icons.local_hospital;
-      case PlayerRole.detective:
-        return Icons.search;
-      case PlayerRole.civilian:
-      default:
-        return Icons.person;
     }
   }
 }

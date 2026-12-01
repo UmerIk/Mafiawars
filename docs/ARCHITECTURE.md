@@ -16,7 +16,7 @@ Firestore snapshots → stream provider → screen
 Game repository → RoleAllocator / GameStateMachine → Firestore batch
 InPersonGameNotifier → shared rules → local state → SharedPreferences
 Game screen → audio providers → callable function → LiveKit
-Phase change → narration script → cached file / URL / device TTS
+Phase change → narration script → bundled ElevenLabs MP3
 ```
 
 Auth, game, and social generally separate `domain`, `data`, and `presentation`. Audio uses services directly; lobby is presentation only. Riverpod supplies repositories, `StateNotifier` controllers using `AsyncValue`, and stream providers. Several screens also use `setState()`, and the lobby writes Firestore directly. These are current deviations from the engineering standard, not recommended patterns for new work.
@@ -75,12 +75,12 @@ Night resolution accepts one distinct Mafia target among submitted choices; disa
 
 `GameStateMachine.checkVictory` contains project-specific rules:
 
-- No surviving Mafia/Snitch means Town wins.
-- Mafia/Snitch at parity or majority means Mafia wins.
-- One Mafia/Snitch and two Town wins for Mafia when Doctor is absent; play continues when Doctor is present.
-- One Doctor and one Mafia/Snitch means Mafia wins.
+- No surviving Mafia role means Town wins, even with a surviving Snitch.
+- Mafia at parity or majority means Mafia wins.
+- One Mafia and two Town wins for Mafia when Doctor is absent; play continues when Doctor is present.
+- One Doctor and one Mafia means Mafia wins.
 
-Confirm these before changing gameplay. Rematch clears actions/votes and resets room/player state, but does not clear all role/team/chat documents. Room deletion does not recursively remove subcollections.
+The Snitch shares the Mafia faction outcome and is omitted from both headcounts in these checks. Rematch clears actions/votes and resets room/player state, but does not clear all role/team/chat documents. Room deletion does not recursively remove subcollections.
 
 ## Firestore contract inferred from code
 
@@ -88,13 +88,13 @@ This describes client reads/writes, not an approved security schema. Rules and i
 
 | Path | Data / behavior |
 | --- | --- |
-| `users/{uid}` | Name, avatar URL, creation time, `gamesPlayed`, `wins`, presence `status`; lobby merges `fcmToken`; presence updates merge `lastActive` |
+| `users/{uid}` | Name, normalized name for search, avatar URL, creation time, `gamesPlayed`, `wins`, presence `status`; lobby merges `fcmToken`; presence updates merge `lastActive` |
 | `users/{uid}/friends/{friendUid}` | Denormalized friend profile and `addedAt`; accept/remove writes both users in a batch |
 | `users/{uid}/friend_requests/{senderUid}` | Sender profile, receiver, pending status, creation time; accept/reject deletes request |
 | `users/{uid}/game_invites/{id}` | Sender, room ID/code, server timestamp, pending status |
 | `rooms/{roomId}` | Code, host, status/phase/deadline, capacity/count, alive/eliminated IDs, ready-to-vote IDs, winner, night facts, creation time |
 | `rooms/{roomId}/public_players/{uid}` | Profile, slot, host/ready/alive flags, elimination type, joined time |
-| `rooms/{roomId}/private_roles/{uid}` | User ID, secret role, faction |
+| `rooms/{roomId}/private_roles/{uid}` | User ID, secret role, faction. The Snitch document also stores `mafiaTeammates` with the round-start Mafia IDs, names, and avatars. |
 | `rooms/{roomId}/mafia_team/{uid}` | Mafia user ID/name/avatar |
 | `rooms/{roomId}/actions/{actionKey}` | Actor, target, server timestamp; Mafia key `nightMafia_{uid}`, other keys use phase name |
 | `rooms/{roomId}/votes/{uid}` | Voter, target, server timestamp |
@@ -119,9 +119,9 @@ Response: { token: string, url: string }
 
 The backend must authenticate users, verify membership, assign appropriate LiveKit identities/grants, and retain signing secrets. Source, deployment configuration, and an explicit Functions region are absent; deployed behavior is unverified.
 
-The client requests microphone permission, connects/publishes audio, and exposes mute/connection/active-speaker streams. Speakerphone controls only change a boolean. Room listeners update active speakers but do not explicitly synchronize unexpected disconnections into connection state. Reconnect, routing, and cleanup need device testing.
+The client requests microphone permission, connects/publishes audio, and exposes mute/connection/active-speaker streams. The app-wide speaker preference silences subscribed LiveKit audio tracks and narration locally. It carries across room reconnects during the app session. Room listeners synchronize disconnect and reconnect state. If microphone capture fails after a successful join, incoming voice stays connected and the mic button retries capture. If the connection drops just before an unmute tap, the same tap reconnects room voice. Reconnect, playback mute, and cleanup need device testing.
 
-Despite its name, `ElevenLabsModeratorService` returns local narration text and makes no ElevenLabs request. Playback tries an existing cached MP3, then a supplied URL, then device TTS. Generated scripts have no audio URL; no cache download/write is implemented. The narrator imports `path_provider` without declaring it directly in `pubspec.yaml`.
+`ElevenLabsModeratorService` supplies the scripts and asset paths. The development command `dart tool/generate_narration.dart` reads the API key and voice ID from the terminal environment and writes the recordings to `assets/narration/`. `NarratorPlayerService` plays the bundled MP3s through `just_audio`. The app displays phase captions if a recording is missing. See the [README](../README.md) for key setup.
 
 ## In-person persistence and limitations
 
@@ -146,4 +146,11 @@ Repository interfaces and Riverpod overrides provide test seams. Controller test
 `NightGameView` presents the three existing night phases and a dismissible sunrise view during `dayDiscussion`. It shares phase headers, target chips, role sheets and voice/chat controls with the initial briefing. Night-action state is scoped by room/phase/deadline and delegates to the unchanged repository. Sunrise cards adapt recognized `nightFacts.summary` templates; unknown summaries remain text. No new phase, collection, field, role read, or server timer is introduced. After sunrise dismissal, `DayGameView` renders discussion and voting. Match completion/rematch retains the existing result screen. See `DESIGN_SYSTEM.md` for state behavior and tests.
 
 
-`DayGameView` calls the existing readiness/voting endpoints through phase-scoped presentation controllers. `lastVotingSnapshotProvider` caches observed votes until the room leaves `dayVoting`; `decisionFromTransition` uses the published eliminated-ID delta and that snapshot to produce an optional local `VoteDecision`. The decision never advances or pauses the server state machine. Vote records are deleted by the existing resolver, so replay and guaranteed post-reconnect totals require a future durable backend result record. Living/eliminated grids share `RoomPlayerTile` and `PlayerStateAvatar`; killed/jail overlays are original Figma assets. See `DESIGN_SYSTEM.md` for detailed states and limitations.
+`DayGameView` calls the existing readiness and voting endpoints. When a vote eliminates a player and play continues, the resolver writes `voteElimination` with the eliminated player ID and the IDs of voters who voted for them in the same transaction that closes voting. The room adds a five-second decision window before the full Mafia action window. Clients read that shared result and deadline, including on reconnect. Living and eliminated grids share `RoomPlayerTile` and `PlayerStateAvatar`.
+
+
+### Agent Network name search
+
+Profile creation and edits write a lowercase `displayNameSearch` field alongside `displayName`. Agent Network queries indexed name prefixes and returns up to ten other users. Legacy profiles can be found using their stored spelling and common casing variants until their profile is saved on an updated client. Unusual capitalization on a legacy profile may require typing it as displayed.
+
+The configured Firestore rules must permit authenticated list queries on `users` and permit profile owners to write `displayNameSearch`. The client reports denied reads separately from an empty result. A bulk backfill would require running an authorized migration in the Firebase project.

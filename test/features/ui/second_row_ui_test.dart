@@ -13,6 +13,8 @@ import 'package:my_flutter_app/features/auth/domain/repositories/auth_repository
 import 'package:my_flutter_app/features/auth/presentation/providers/auth_providers.dart';
 import 'package:my_flutter_app/features/game/domain/entities/chat_message_entity.dart';
 import 'package:my_flutter_app/features/game/domain/entities/game_room_entity.dart';
+import 'package:my_flutter_app/features/game/domain/repositories/game_repository.dart';
+import 'package:my_flutter_app/features/game/presentation/widgets/game_chat_drawer.dart';
 import 'package:my_flutter_app/features/game/presentation/providers/briefing_providers.dart';
 import 'package:my_flutter_app/features/game/presentation/providers/game_providers.dart';
 import 'package:my_flutter_app/features/game/presentation/widgets/room_lobby_view.dart';
@@ -20,6 +22,7 @@ import 'package:my_flutter_app/features/game/presentation/widgets/room_briefing_
 import 'package:my_flutter_app/features/game/presentation/widgets/room_player_tile.dart';
 import 'package:my_flutter_app/features/audio/providers/audio_providers.dart';
 import 'package:my_flutter_app/features/audio/livekit_audio_service.dart';
+import 'package:my_flutter_app/features/audio/narrator_player_service.dart';
 import 'package:my_flutter_app/features/social/domain/entities/friend_entity.dart';
 import 'package:my_flutter_app/features/social/domain/repositories/social_repository.dart';
 import 'package:my_flutter_app/features/social/presentation/providers/chat_providers.dart';
@@ -62,13 +65,60 @@ class _Social extends Fake implements SocialRepository {
   }
 }
 
+class _GameChat extends Fake implements GameRepository {
+  @override
+  Stream<List<ChatMessageEntity>> getMultiChannelChatStream({
+    required String roomId,
+    required String channel,
+  }) =>
+      Stream.value([_message('other', '$channel message', 1)]);
+}
+
 class _Audio extends Fake implements LiveKitAudioService {
+  var microphoneToggles = 0;
+  var dropOnToggle = false;
+  var attempts = 0;
+  var connected = false;
+  var muted = false;
+
   @override
-  bool get isSpeakerphoneOn => true;
+  Future<void> joinRoomAudio(String roomId,
+      {bool enableMicrophone = true}) async {
+    attempts++;
+    connected = true;
+    muted = !enableMicrophone;
+  }
+
+  var outputMuted = false;
+
   @override
-  bool get isConnected => false;
+  Future<void> toggleMicrophone() async {
+    if (dropOnToggle) {
+      connected = false;
+      throw const RoomVoiceDisconnected();
+    }
+    microphoneToggles++;
+    muted = !muted;
+  }
+
   @override
-  bool get isMuted => true;
+  Future<void> setOutputMuted(bool muted) async {
+    outputMuted = muted;
+  }
+
+  @override
+  bool get isConnected => connected;
+  @override
+  bool get isMuted => muted;
+}
+
+class _Narrator extends Fake implements NarratorPlayerService {
+  bool outputMuted = false;
+
+  @override
+  Future<void> setOutputMuted(bool muted) async {
+    outputMuted = muted;
+  }
 }
 
 final _friends = List.generate(
@@ -151,12 +201,13 @@ Future<void> _pump(WidgetTester tester, Widget screen,
   await tester.pump(const Duration(milliseconds: 300));
 }
 
-Widget _lobby(
-        {String uid = 'self',
-        List<RoomPlayerEntity>? players,
-        AsyncValue<void> action = const AsyncData(null),
-        VoidCallback? start,
-        VoidCallback? ready}) =>
+Widget _lobby({
+  String uid = 'self',
+  List<RoomPlayerEntity>? players,
+  AsyncValue<void> action = const AsyncData(null),
+  VoidCallback? start,
+  VoidCallback? markReady,
+}) =>
     RoomLobbyView(
         room: _room,
         players: AsyncData(players ?? _players),
@@ -167,7 +218,7 @@ Widget _lobby(
         onInvite: () {},
         onChat: () {},
         onStart: start ?? () {},
-        onReady: ready ?? () {},
+        onMarkReady: markReady ?? () {},
         onRetry: () {},
         onPlayerTap: (_) {});
 Future<void> _preview(WidgetTester tester, String name) async {
@@ -204,10 +255,25 @@ void main() {
         'new-chat': const NewChatScreen(),
         'direct-chat':
             const FriendChatScreen(friendUid: 'real_2', friendName: 'Cypork'),
-        'host-lobby': _lobby(),
-        'player-lobby': _lobby(uid: 'player_1')
+        'host-lobby': _lobby(players: [
+          for (final player in _players) player.copyWith(isReady: true),
+        ]),
+        'player-lobby': _lobby(
+          uid: 'player_1',
+          players: [
+            for (final player in _players)
+              player.copyWith(
+                  isReady: player.userId != 'player_1' && player.isReady),
+          ],
+        ),
       }.entries) {
-        await _pump(tester, entry.value, size: size);
+        await _pump(tester, entry.value, size: size, overrides: [
+          if (entry.key.endsWith('-lobby')) ...[
+            liveKitAudioServiceProvider.overrideWithValue(_Audio()),
+            isAudioConnectedProvider.overrideWith((ref) => Stream.value(true)),
+            isMicMutedProvider.overrideWith((ref) => Stream.value(false)),
+          ],
+        ]);
         expect(tester.takeException(), isNull, reason: entry.key);
         await _preview(tester, '${entry.key}-${size.width.toInt()}');
         await tester.pumpWidget(const SizedBox());
@@ -272,74 +338,245 @@ void main() {
     expect(find.text('Keep this draft'), findsNothing);
     expect(tester.takeException(), isNull);
   });
-  testWidgets('host minimum, start, readiness and failed action states',
+  testWidgets('host starts only after the minimum and every guest is ready',
       (tester) async {
     var starts = 0;
-    var readiness = 0;
-    await _pump(tester,
-        _lobby(players: _players.take(4).toList(), start: () => starts++));
+    final roster = ValueNotifier(_players.take(4).toList());
+    addTearDown(roster.dispose);
+    await _pump(
+      tester,
+      ValueListenableBuilder<List<RoomPlayerEntity>>(
+        valueListenable: roster,
+        builder: (_, players, __) =>
+            _lobby(players: players, start: () => starts++),
+      ),
+    );
     await tester.tap(find.text('Start Game'));
-    await tester.pump();
     expect(starts, 0);
     expect(find.textContaining('At least 5'), findsOneWidget);
-    await tester.pumpWidget(const SizedBox());
+
+    roster.value = _players;
     await tester.pump();
-    await _pump(tester, _lobby(start: () => starts++));
+    await tester.tap(find.text('Start Game'));
+    expect(starts, 0);
+    expect(find.text('Waiting for all agents to mark ready.'), findsOneWidget);
+    expect(find.text('Not Ready'), findsOneWidget);
+
+    roster.value = [
+      for (final player in _players) player.copyWith(isReady: true)
+    ];
+    await tester.pump();
     await tester.tap(find.text('Start Game'));
     expect(starts, 1);
-    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('the mic button retries voice setup and starts enabled',
+      (tester) async {
+    final audio = _Audio();
+    await _pump(tester, _lobby(uid: 'player_1'), overrides: [
+      liveKitAudioServiceProvider.overrideWithValue(audio),
+      isAudioConnectedProvider
+          .overrideWith((ref) => const Stream<bool>.empty()),
+      isMicMutedProvider.overrideWith((ref) => const Stream<bool>.empty()),
+    ]);
+
+    await tester.tap(find.byTooltip('Connect microphone'));
     await tester.pump();
+    expect(audio.attempts, 1);
+    expect(audio.isMuted, isFalse);
+    await tester.tap(find.byTooltip('Mute microphone'));
+    await tester.pump();
+    expect(audio.isMuted, isTrue);
+    await tester.tap(find.byTooltip('Unmute microphone'));
+    await tester.pump();
+    expect(audio.isMuted, isFalse);
+
+    await tester.tap(find.byTooltip('Mute microphone'));
+    await tester.pump();
+    audio.dropOnToggle = true;
+    await tester.tap(find.byTooltip('Unmute microphone'));
+    await tester.pump();
+    expect(audio.attempts, 2);
+    expect(audio.isMuted, isFalse);
+  });
+
+  testWidgets('agent marks ready and uses the lobby voice controls',
+      (tester) async {
+    var readyRequests = 0;
+    final audio = _Audio();
+    final narrator = _Narrator();
+    final roster = ValueNotifier(_players);
+    addTearDown(roster.dispose);
     await _pump(
-        tester,
-        _lobby(
-            uid: 'player_4',
-            ready: () => readiness++,
-            action: AsyncError(Exception('offline'), StackTrace.current)));
+      tester,
+      ValueListenableBuilder<List<RoomPlayerEntity>>(
+        valueListenable: roster,
+        builder: (_, players, __) => _lobby(
+          uid: 'player_4',
+          players: players,
+          markReady: () => readyRequests++,
+        ),
+      ),
+      overrides: [
+        liveKitAudioServiceProvider.overrideWithValue(audio),
+        narratorPlayerServiceProvider.overrideWithValue(narrator),
+        isAudioConnectedProvider.overrideWith((ref) => Stream.value(true)),
+        isMicMutedProvider.overrideWith((ref) => Stream.value(false)),
+      ],
+    );
+
+    expect(find.text('Start Game'), findsNothing);
+    await tester.tap(find.byTooltip('Mute microphone'));
+    await tester.pump();
+    await tester.tap(find.byTooltip('Mute app audio'));
+    await tester.pump();
+    expect(audio.microphoneToggles, 1);
+    expect(audio.outputMuted, isTrue);
+    expect(narrator.outputMuted, isTrue);
+    await tester.tap(find.byTooltip('Unmute app audio'));
+    await tester.pump();
+    expect(audio.outputMuted, isFalse);
+    expect(narrator.outputMuted, isFalse);
+    expect(audio.microphoneToggles, 1);
+
     await tester.tap(find.text('Mark As Ready'));
-    expect(readiness, 1);
-    expect(find.textContaining('Could not update the room'), findsOneWidget);
+    expect(readyRequests, 1);
+    roster.value = [
+      ..._players.take(4),
+      _players[4].copyWith(isReady: true),
+    ];
+    await tester.pump();
+    expect(find.text('Mark As Ready'), findsNothing);
     final ownTile =
         tester.widget<RoomPlayerTile>(find.byKey(const ValueKey('player_4')));
     expect(ownTile.isMe, isTrue);
+    expect(ownTile.player!.isReady, isTrue);
   });
-  testWidgets('briefing uses real countdown and private role flip',
+  testWidgets(
+      'Snitch sees Mafia identities and separate role counts on both cards',
       (tester) async {
     final audio = _Audio();
+    final seconds = ValueNotifier(15);
+    addTearDown(seconds.dispose);
+    final match = GameRoomEntity.fromJson({
+      ..._room.toJson(),
+      'roleCounts': {
+        'mafia': 2,
+        'snitch': 1,
+        'doctor': 1,
+        'detective': 1,
+        'civilian': 4,
+      },
+    });
     await _pump(
         tester,
-        RoomBriefingView(
-            room: _room,
-            players: AsyncData(_players),
-            currentUid: 'self',
-            speakers: const {'player_1'},
-            seconds: 17,
-            onLeave: () {},
-            onChat: () {},
-            onContinue: () {},
-            onRetry: () {}),
+        ValueListenableBuilder<int>(
+          valueListenable: seconds,
+          builder: (_, remaining, __) => RoomBriefingView(
+              room: match,
+              players: AsyncData(_players),
+              currentUid: 'self',
+              speakers: const {'player_1'},
+              seconds: remaining,
+              onLeave: () {},
+              onChat: () {},
+              onRetry: () {}),
+        ),
         overrides: [
+          activeRoomStreamProvider('room')
+              .overrideWith((ref) => Stream.value(match)),
           liveKitAudioServiceProvider.overrideWithValue(audio),
           isAudioConnectedProvider.overrideWith((ref) => Stream.value(false)),
           isMicMutedProvider.overrideWith((ref) => Stream.value(true)),
           myRoleStreamProvider('room').overrideWith((ref) => Stream.value(
-              const PlayerRoleEntity(
-                  userId: 'self', role: PlayerRole.doctor, faction: 'TOWN')))
+                  const PlayerRoleEntity(
+                      userId: 'self',
+                      role: PlayerRole.snitch,
+                      faction: 'MAFIA',
+                      mafiaTeammates: [
+                    MafiaTeammate(
+                        userId: 'mafia-1',
+                        displayName: 'Private Agent One',
+                        avatarUrl: 'avatar_7'),
+                    MafiaTeammate(
+                        userId: 'mafia-2',
+                        displayName: 'Private Agent Two',
+                        avatarUrl: 'avatar_11'),
+                  ])))
         ]);
-    expect(find.text('00:17'), findsOneWidget);
-    expect(find.text('Speaking…'), findsOneWidget);
-    await _preview(tester, 'briefing-440');
-    await tester.tap(find.byTooltip('Secret role'));
+    expect(find.text('00:15'), findsOneWidget);
+    expect(find.text('SNITCH'), findsOneWidget);
+    expect(find.text('Private Agent One'), findsOneWidget);
+    expect(find.text('Private Agent Two'), findsOneWidget);
+    final teammate = find.byKey(const ValueKey('mafia-1'));
+    expect(
+        tester
+            .widget<AgentAvatar>(find.descendant(
+                of: teammate, matching: find.byType(AgentAvatar)))
+            .value,
+        'avatar_7');
+    await tester.runAsync(() async {
+      final context = tester.element(find.byKey(_captureKey));
+      await precacheImage(const AssetImage(AppAssets.snitch), context);
+    });
+    await tester.pump();
+    await _preview(tester, 'snitch-briefing-440');
+    seconds.value = 10;
     await tester.pumpAndSettle();
-    expect(find.text('DOCTOR'), findsNothing);
-    await tester.tap(find.byTooltip('Reveal secret role'));
+    expect(find.text('09'), findsOneWidget);
+    expect(find.text('2 Mafias', findRichText: true), findsOneWidget);
+    expect(find.text('1 Snitch', findRichText: true), findsOneWidget);
+    expect(find.text('Private Agent One'), findsNothing);
+    expect(find.text('SNITCH'), findsNothing);
+    seconds.value = 1;
     await tester.pumpAndSettle();
-    expect(find.text('DOCTOR'), findsOneWidget);
-    expect(find.text('MAFIA'), findsNothing);
-    await tester.tap(find.byTooltip('Hide secret role'));
+    final fade = find.ancestor(
+      of: find.text('09'),
+      matching: find.byType(AnimatedOpacity),
+    );
+    expect(tester.widget<AnimatedOpacity>(fade).opacity, 0);
+
+    final briefingButton = find.byTooltip('Agent briefing');
+    final briefingIcon = tester.widget<Image>(
+        find.descendant(of: briefingButton, matching: find.byType(Image)));
+    expect(briefingIcon.image, const AssetImage(AppAssets.agentBriefingIcon));
+    await tester.tap(briefingButton);
     await tester.pumpAndSettle();
-    expect(find.text('DOCTOR'), findsNothing);
+    expect(find.byType(Dialog), findsOneWidget);
+    expect(find.byType(BottomSheet), findsNothing);
+    expect(find.text('SNITCH'), findsOneWidget);
+    expect(find.text('Private Agent One'), findsOneWidget);
+    expect(find.text('Private Agent Two'), findsOneWidget);
+    await tester.tap(find.byTooltip('Show team breakdown'));
+    await tester.pumpAndSettle();
+    expect(find.descendant(of: find.byType(Dialog), matching: find.text('09')),
+        findsOneWidget);
     expect(tester.takeException(), isNull);
   });
+  testWidgets('eliminated agents read Public and can compose in Ghost',
+      (tester) async {
+    await _pump(tester,
+        const Scaffold(body: GameChatDrawer(roomId: 'room', isAlive: false)),
+        overrides: [
+          gameRepositoryProvider.overrideWithValue(_GameChat()),
+          roomPlayersStreamProvider('room')
+              .overrideWith((ref) => Stream.value([])),
+          myRoleStreamProvider('room')
+              .overrideWith((ref) => Stream.value(null)),
+        ]);
+    await tester.pumpAndSettle();
+    expect(find.text('Read Only'), findsOneWidget);
+    expect(find.text('public message'), findsOneWidget);
+    expect(find.byType(TextField), findsNothing);
+    await tester.tap(find.text('Mafia'));
+    await tester.pumpAndSettle();
+    expect(find.text('mafia message'), findsNothing);
+    await tester.tap(find.text('Ghost'));
+    await tester.pumpAndSettle();
+    expect(find.text('ghost message'), findsOneWidget);
+    expect(find.byType(TextField), findsOneWidget);
+  });
+
   testWidgets('empty, loading and failed conversations provide useful feedback',
       (tester) async {
     await _pump(tester, const ChatsListScreen(), overrides: [
@@ -359,7 +596,7 @@ void main() {
     pending.addError(Exception('offline'));
     await tester.pump();
     expect(find.text('Could not load this conversation.'), findsOneWidget);
-    expect(find.text('Retry'), findsOneWidget);
+    expect(find.text('Retry'), findsNothing);
     await tester.pumpWidget(const SizedBox());
     await tester.pump();
     await tester.runAsync(() => pending.close());
@@ -380,10 +617,9 @@ void main() {
             players: AsyncData(_players),
             currentUid: 'self',
             speakers: const {},
-            seconds: 17,
+            seconds: 10,
             onLeave: () {},
             onChat: () {},
-            onContinue: () {},
             onRetry: () {}),
         size: const Size(320, 640),
         scale: 1.5,
@@ -393,7 +629,7 @@ void main() {
           isMicMutedProvider.overrideWith((ref) => Stream.value(true))
         ]);
     expect(tester.takeException(), isNull);
-    expect(find.byTooltip('Secret role'), findsOneWidget);
+    expect(find.byTooltip('Agent briefing'), findsOneWidget);
   });
   test(
       'inbox orders live previews, exposes partial errors, cancels subscriptions',
@@ -446,7 +682,32 @@ void main() {
     await Future.wait([first.close(), second.close()]);
     expect(cancelled, 2);
   });
-  test('briefing counts preserve existing allocation rules', () {
+  testWidgets('chat reconnects on return after a failed conversation stream',
+      (tester) async {
+    var online = false;
+    await _pump(tester,
+        const FriendChatScreen(friendUid: 'real_0', friendName: 'AgentX'),
+        overrides: [
+          directMessagesProvider('real_0').overrideWith((ref) => online
+              ? Stream.value([_message('real_0', 'Recovered conversation', 1)])
+              : Stream.error(Exception('offline'))),
+        ]);
+    await tester.pumpAndSettle();
+    expect(find.text('Could not load this conversation.'), findsOneWidget);
+    expect(find.text('Try again'), findsNothing);
+
+    final navigator = tester.state<NavigatorState>(find.byType(Navigator));
+    navigator.push(MaterialPageRoute<void>(
+      builder: (_) => const Scaffold(body: Text('Other route')),
+    ));
+    await tester.pumpAndSettle();
+    online = true;
+    navigator.pop();
+    await tester.pumpAndSettle();
+    expect(find.text('Recovered conversation'), findsOneWidget);
+  });
+
+  test('briefing counts match the role allocator', () {
     final container = ProviderContainer();
     addTearDown(container.dispose);
     for (final total in [5, 6, 8, 9, 12]) {

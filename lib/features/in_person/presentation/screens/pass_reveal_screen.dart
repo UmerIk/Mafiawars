@@ -3,7 +3,10 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:google_fonts/google_fonts.dart';
 
+import '../../../../core/widgets/design/app_icon.dart';
+import '../../../../core/widgets/design/app_icon_button.dart';
 import '../../../game/domain/entities/game_room_entity.dart';
+import '../../../game/presentation/widgets/player_role_glyph.dart';
 import '../providers/in_person_providers.dart';
 
 class PassRevealScreen extends ConsumerStatefulWidget {
@@ -64,6 +67,8 @@ class _PassRevealScreenState extends ConsumerState<PassRevealScreen> {
 
     return Scaffold(
       appBar: AppBar(
+        automaticallyImplyLeading: false,
+        leading: AppIconButton.routeBack(context),
         title: Text('PASS & REVEAL (${currentIndex + 1}/$totalPlayers)',
             style: GoogleFonts.cinzel(fontWeight: FontWeight.bold)),
       ),
@@ -75,9 +80,6 @@ class _PassRevealScreenState extends ConsumerState<PassRevealScreen> {
           children: [
             // PRIVACY PASS PROMPT (BEFORE REVEAL)
             if (!_isRevealed) ...[
-              const Icon(Icons.phonelink_setup,
-                  size: 80, color: Color(0xFFFF1E56)),
-              const SizedBox(height: 24),
               Text(
                 'PASS DEVICE TO',
                 style: GoogleFonts.inter(
@@ -107,7 +109,7 @@ class _PassRevealScreenState extends ConsumerState<PassRevealScreen> {
                   backgroundColor: const Color(0xFFFF1E56),
                   padding: const EdgeInsets.symmetric(vertical: 18),
                 ),
-                icon: const Icon(Icons.visibility),
+                icon: const AppIcon(AppGlyph.visibility),
                 label: Text(
                   'I AM $currentName - REVEAL ROLE',
                   style: GoogleFonts.cinzel(
@@ -126,8 +128,8 @@ class _PassRevealScreenState extends ConsumerState<PassRevealScreen> {
                 ),
                 child: Column(
                   children: [
-                    Icon(
-                      _getRoleIcon(currentRole),
+                    AppIcon(
+                      currentRole.glyph,
                       size: 64,
                       color: _getRoleColor(currentRole),
                     ),
@@ -167,7 +169,7 @@ class _PassRevealScreenState extends ConsumerState<PassRevealScreen> {
                   side: const BorderSide(color: Color(0xFFFF1E56)),
                   padding: const EdgeInsets.symmetric(vertical: 18),
                 ),
-                icon: const Icon(Icons.visibility_off),
+                icon: const AppIcon(AppGlyph.visibilityOff),
                 label: Text(
                   currentIndex + 1 < totalPlayers
                       ? 'HIDE ROLE & PASS TO NEXT AGENT'
@@ -194,20 +196,6 @@ class _PassRevealScreenState extends ConsumerState<PassRevealScreen> {
       case PlayerRole.civilian:
       default:
         return Colors.lightBlueAccent;
-    }
-  }
-
-  IconData _getRoleIcon(PlayerRole role) {
-    switch (role) {
-      case PlayerRole.mafia:
-        return Icons.security;
-      case PlayerRole.doctor:
-        return Icons.local_hospital;
-      case PlayerRole.detective:
-        return Icons.search;
-      case PlayerRole.civilian:
-      default:
-        return Icons.person;
     }
   }
 

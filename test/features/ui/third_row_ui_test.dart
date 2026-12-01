@@ -7,6 +7,7 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:my_flutter_app/features/game/presentation/widgets/phase_action_panel.dart';
 import 'package:my_flutter_app/core/widgets/design/design_components.dart';
 import 'package:my_flutter_app/features/audio/livekit_audio_service.dart';
 import 'package:my_flutter_app/features/audio/providers/audio_providers.dart';
@@ -31,23 +32,16 @@ class _Game extends Fake implements GameRepository {
 }
 
 class _Audio extends Fake implements LiveKitAudioService {
-  bool muted = false, speaker = true;
+  bool muted = false;
   int micCalls = 0;
   @override
   bool get isConnected => true;
   @override
   bool get isMuted => muted;
   @override
-  bool get isSpeakerphoneOn => speaker;
-  @override
   Future<void> toggleMicrophone() async {
     micCalls++;
     muted = !muted;
-  }
-
-  @override
-  Future<void> setSpeakerphoneEnabled(bool enabled) async {
-    speaker = enabled;
   }
 }
 
@@ -93,8 +87,7 @@ Widget _view(
         AsyncValue<PlayerRoleEntity?>? roleState,
         String? summary,
         int seconds = 20,
-        VoidCallback? advance,
-        VoidCallback? next}) =>
+        VoidCallback? advance}) =>
     NightGameView(
         room: _room(phase, summary: summary),
         players: playersState ?? AsyncData(players ?? _players),
@@ -110,13 +103,13 @@ Widget _view(
         onLeave: () {},
         onChat: () {},
         onRetryPlayers: () {},
-        onAdvance: advance,
-        onContinue: next ?? () {});
+        onAdvance: advance);
 Future<void> _pump(WidgetTester tester, Widget view,
     {Size size = const Size(440, 956),
     double scale = 1,
     _Game? game,
-    _Audio? audio}) async {
+    _Audio? audio,
+    _Audio? ghostAudio}) async {
   tester.view.physicalSize = size;
   tester.view.devicePixelRatio = 1;
   addTearDown(tester.view.resetPhysicalSize);
@@ -125,6 +118,12 @@ Future<void> _pump(WidgetTester tester, Widget view,
       overrides: [
         gameRepositoryProvider.overrideWithValue(game ?? _Game()),
         liveKitAudioServiceProvider.overrideWithValue(audio ?? _Audio()),
+        ghostAudioServiceProvider('room')
+            .overrideWith((ref) => ghostAudio ?? _Audio()),
+        isGhostAudioConnectedProvider('room')
+            .overrideWith((ref) => const Stream<bool>.empty()),
+        isGhostMicMutedProvider('room')
+            .overrideWith((ref) => const Stream<bool>.empty()),
         isAudioConnectedProvider
             .overrideWith((ref) => const Stream<bool>.empty()),
         isMicMutedProvider.overrideWith((ref) => const Stream<bool>.empty()),
@@ -142,10 +141,9 @@ Future<void> _pump(WidgetTester tester, Widget view,
     await Future.wait([
       precacheImage(const AssetImage(AppAssets.background), context),
       precacheImage(const AssetImage(AppAssets.avatars), context),
-      precacheImage(const AssetImage(AppAssets.actionKnife), context),
-      precacheImage(const AssetImage(AppAssets.actionStethoscope), context),
-      precacheImage(const AssetImage(AppAssets.actionSyringe), context),
-      precacheImage(const AssetImage(AppAssets.actionSearch), context)
+      precacheImage(AssetImage(AppGlyph.agent.assetPath), context),
+      precacheImage(AssetImage(AppGlyph.confirm.assetPath), context),
+      precacheImage(AssetImage(AppGlyph.search.assetPath), context)
     ]);
   });
   await tester.pump();
@@ -210,14 +208,13 @@ void main() {
       }
     });
   }
-  testWidgets('large text keeps panel scrollable and controls accessible',
+  testWidgets(
+      'large text keeps the panel and controls accessible without scrolling',
       (tester) async {
     await _pump(tester, _view(), size: const Size(320, 640), scale: 1.5);
     expect(tester.takeException(), isNull);
     expect(find.byTooltip('Game chat'), findsOneWidget);
-    await tester.drag(
-        find.byType(SingleChildScrollView).last, const Offset(0, -600));
-    await tester.pump();
+    expect(find.byType(SingleChildScrollView), findsNothing);
     expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox());
     await tester.pump();
@@ -226,6 +223,40 @@ void main() {
         size: const Size(320, 640), scale: 1.5);
     expect(tester.takeException(), isNull);
   });
+  testWidgets('only a living Mafia teammate enables coordination',
+      (tester) async {
+    const teammates = [
+      MafiaTeammate(
+          userId: 'p1', displayName: 'Sci-dude', avatarUrl: 'avatar_12'),
+    ];
+    const role = AsyncData(PlayerRoleEntity(
+        userId: 'p0',
+        role: PlayerRole.mafia,
+        faction: 'MAFIA',
+        mafiaTeammates: teammates));
+    final otherTarget = find.byKey(const ValueKey('target_p3'));
+    await _pump(
+        tester,
+        _view(
+            roleState: role,
+            actions: const AsyncData(
+                {'nightMafia_p0': 'p2', 'nightMafia_p1': 'p3'})));
+    expect(find.textContaining('All Mafia must select'), findsOneWidget);
+    expect(tester.widget<AgentChip>(otherTarget).selected, isFalse);
+    expect(tester.widget<AgentChip>(otherTarget).marker, isNotNull);
+
+    final roster = [..._players];
+    roster[1] = roster[1].copyWith(isAlive: false);
+    await _pump(
+        tester,
+        _view(
+            roleState: role,
+            players: roster,
+            actions: const AsyncData(
+                {'nightMafia_p0': 'p2', 'nightMafia_p1': 'p3'})));
+    expect(find.textContaining('All Mafia must select'), findsNothing);
+    expect(tester.widget<AgentChip>(otherTarget).marker, isNull);
+  });
   testWidgets(
       'failed night action retries and a pending action cannot be repeated',
       (tester) async {
@@ -233,11 +264,14 @@ void main() {
     await _pump(tester, _view(), game: game);
     await tester.tap(find.byKey(const ValueKey('target_p2')));
     await tester.pump();
+    expect(game.targets, isEmpty);
+    await tester.tap(find.text('Submit'));
+    await tester.pump();
     expect(game.targets, ['p2']);
     expect(find.textContaining('Selection could not be saved'), findsOneWidget);
     game.fail = false;
     game.gate = Completer<void>();
-    await tester.tap(find.byKey(const ValueKey('target_p2')));
+    await tester.tap(find.text('Submit'));
     await tester.pump();
     await tester.tap(find.byKey(const ValueKey('target_p3')));
     await tester.pump();
@@ -262,18 +296,22 @@ void main() {
             actions: const AsyncData({'nightMafia_p1': 'p2'})),
         game: game);
     expect(find.byType(AgentChip), findsNothing);
+    expect(find.byType(PhaseActionPanel), findsNothing);
     expect(find.text('Wait while the Mafia acts.'), findsOneWidget);
     await tester.pumpWidget(const SizedBox());
     await tester.pump();
     final dead = [..._players];
-    dead[0] = dead[0].copyWith(isAlive: false);
+    dead[0] = dead[0].copyWith(isAlive: false, eliminationType: 'eliminated');
     final audio = _Audio();
-    await _pump(tester, _view(players: dead), game: game, audio: audio);
+    final ghostAudio = _Audio();
+    await _pump(tester, _view(players: dead),
+        game: game, audio: audio, ghostAudio: ghostAudio);
     expect(find.byType(AgentChip), findsNothing);
-    await tester.tap(find.byTooltip('Microphone unavailable while eliminated'));
+    await tester.tap(find.byTooltip('Mute Ghost microphone'));
     await tester.pump();
     expect(game.targets, isEmpty);
     expect(audio.micCalls, 0);
+    expect(ghostAudio.micCalls, 1);
   });
   testWidgets(
       'expired phase disables selection and host menu uses existing callback',
@@ -307,23 +345,50 @@ void main() {
         _view(actions: AsyncError(Exception('offline'), StackTrace.current)));
     expect(find.text('Selections could not be loaded.'), findsOneWidget);
   });
-  testWidgets('sunrise dismisses locally and uses current server deadline',
-      (tester) async {
-    var continued = 0;
+  testWidgets('sunrise shows a silent 15-second countdown', (tester) async {
     await _pump(
         tester,
         _view(
-            phase: GamePhase.dayDiscussion,
-            summary: _saved,
-            seconds: 239,
-            next: () => continued++));
-    expect(find.text('03:59'), findsOneWidget);
-    expect(find.text('239s'), findsOneWidget);
+          phase: GamePhase.dayDiscussion,
+          summary: _saved,
+          seconds: 15,
+        ));
+    expect(find.text('15s'), findsOneWidget);
+    expect(find.text('Narrating…'), findsNothing);
     expect(find.text('Saved the right agent'), findsOneWidget);
-    await tester.tap(find.text('Continue to discussion'));
-    await tester.pump();
-    expect(continued, 1);
+    expect(find.text('Continue to discussion'), findsNothing);
   });
+
+  for (final width in [320.0, 800.0]) {
+    testWidgets('action panels and popups share a width at $width',
+        (tester) async {
+      final size = Size(width, 960);
+      const popupContent = ValueKey('popup-content');
+      await _pump(tester,
+          const AppDialog(child: Text('Short message', key: popupContent)),
+          size: size);
+      final popupWidth = tester.getSize(find.byKey(popupContent)).width;
+      final expected = (width - 2 * AppDialog.horizontalInset)
+          .clamp(0.0, AppDialog.maxWidth);
+      expect(popupWidth, expected);
+
+      final surface = find
+          .descendant(
+            of: find.byType(PhaseActionPanel),
+            matching: find.byType(AppSurface),
+          )
+          .first;
+      for (final view in [
+        _view(),
+        _view(phase: GamePhase.dayDiscussion, summary: _saved, seconds: 15),
+      ]) {
+        await tester.pumpWidget(const SizedBox());
+        await tester.pump();
+        await _pump(tester, view, size: size);
+        expect(tester.getSize(surface).width, popupWidth);
+      }
+    });
+  }
   test('target eligibility preserves role, alive, and self-selection rules',
       () {
     for (final role in PlayerRole.values) {
