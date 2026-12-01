@@ -78,7 +78,21 @@ class AppTextField extends StatelessWidget {
                             hintText: hintText,
                             hintStyle: AppTypography.uiBody
                                 .copyWith(color: AppColors.figmaBlue),
-                            prefixIcon: prefixIcon,
+                            prefixIcon: prefixIcon == null
+                                ? null
+                                : Center(
+                                    widthFactor: 1,
+                                    heightFactor: 1,
+                                    child: SizedBox.square(
+                                      dimension: 18,
+                                      child: FittedBox(
+                                        fit: BoxFit.scaleDown,
+                                        child: prefixIcon!,
+                                      ),
+                                    ),
+                                  ),
+                            prefixIconConstraints: const BoxConstraints(
+                                minWidth: 44, minHeight: 44),
                             suffixIcon: suffixIcon,
                             counterText: '',
                             filled: false,

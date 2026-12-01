@@ -15,16 +15,15 @@ dependencies:
   go_router: ^14.2.1
   firebase_core: ^3.15.2
   firebase_auth: ^5.1.4
+  google_sign_in: ^6.2.2
   cloud_firestore: ^5.4.0
   cloud_functions: ^5.1.3
   firebase_storage: ^12.2.1
   firebase_messaging: ^15.1.3
   firebase_app_check: ^0.3.2+8
-  google_fonts: ^6.3.3
+  google_fonts: 6.2.1
   just_audio: ^0.9.36
-  flutter_tts: ^4.0.2
   livekit_client: ^2.0.0
-  permission_handler: ^11.3.1
   shared_preferences: ^2.3.2
 
 dev_dependencies:
@@ -36,8 +35,13 @@ flutter:
   uses-material-design: true
   assets:
     - assets/images/
-    - assets/licenses/
+    - assets/icons/
+    - assets/fonts/
+    - assets/narration/
   fonts:
-    - family: MafiaInter
+    - family: Inter
       fonts:
         - asset: assets/fonts/Inter.ttf
+    - family: Cinzel
+      fonts:
+        - asset: assets/fonts/Cinzel.ttf

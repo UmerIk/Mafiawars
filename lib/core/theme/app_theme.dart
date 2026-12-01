@@ -52,7 +52,7 @@ class AppTheme {
         centerTitle: true,
         titleTextStyle: AppTypography.titleLarge,
       ),
-      cardTheme: const CardThemeData(
+      cardTheme: const CardTheme(
         color: AppColors.surface,
         shape: AppRadii.shapeL,
         elevation: 2,

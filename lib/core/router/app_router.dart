@@ -135,7 +135,7 @@ final routerProvider = Provider<GoRouter>((ref) {
         name: 'game',
         builder: (context, state) {
           final gameId = state.pathParameters['gameId'] ?? '';
-          return GameScreen(gameId: gameId);
+          return GameScreen(key: ValueKey(gameId), gameId: gameId);
         },
       ),
     ],
@@ -143,7 +143,9 @@ final routerProvider = Provider<GoRouter>((ref) {
       final path = state.uri.path;
       if (path == '/splash' || path.startsWith('/in_person')) return null;
       final auth = ref.read(authStateChangesProvider);
-      final user = auth.value ?? ref.read(authRepositoryProvider).currentUser;
+      // Wait for Firestore before deciding whether a signed-in UID needs setup.
+      if (path == '/' && auth.valueOrNull == null) return null;
+      final user = auth.valueOrNull ?? ref.read(authRepositoryProvider).currentUser;
       if (user == null) {
         if (auth.isLoading) return null;
         return path == '/' ? null : '/';

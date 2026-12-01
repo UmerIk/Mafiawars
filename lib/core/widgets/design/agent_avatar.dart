@@ -1,5 +1,6 @@
 // Created by Hamza Ali on 2026-11-25.
 import 'package:flutter/material.dart';
+import 'app_icon.dart';
 import '../../design/app_assets.dart';
 import '../../theme/app_colors.dart';
 
@@ -11,11 +12,13 @@ class AgentAvatar extends StatelessWidget {
       this.value = '',
       this.size = 56,
       this.online,
+      this.presenceColor,
       this.selected = false,
       this.label});
   final String value;
   final double size;
   final bool? online;
+  final Color? presenceColor;
   final bool selected;
   final String? label;
 
@@ -61,7 +64,7 @@ class AgentAvatar extends StatelessWidget {
                       child: Padding(
                           padding: EdgeInsets.all(selected ? 2 : 0),
                           child: ClipOval(child: image)))),
-              if (online != null)
+              if (online != null || presenceColor != null)
                 Positioned(
                     right: 1,
                     bottom: 2,
@@ -70,9 +73,10 @@ class AgentAvatar extends StatelessWidget {
                         height: 9,
                         decoration: BoxDecoration(
                             shape: BoxShape.circle,
-                            color: online!
-                                ? AppColors.figmaGreen
-                                : AppColors.textMuted,
+                            color: presenceColor ??
+                                (online == true
+                                    ? AppColors.figmaGreen
+                                    : AppColors.textMuted),
                             border:
                                 Border.all(color: AppColors.figmaBurgundy)))),
             ])));
@@ -81,6 +85,6 @@ class AgentAvatar extends StatelessWidget {
   Widget _fallback() => DecoratedBox(
       decoration: const BoxDecoration(
           shape: BoxShape.circle, color: AppColors.figmaBurgundy),
-      child: Icon(Icons.person_rounded,
+      child: AppIcon(AppGlyph.user,
           color: AppColors.figmaDisabledBg, size: size * .7));
 }

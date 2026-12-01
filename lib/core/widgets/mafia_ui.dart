@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'design/app_icon.dart';
 
 class MafiaUi {
   MafiaUi._();
@@ -67,7 +68,7 @@ class MafiaUi {
                 color: Colors.black38, blurRadius: 10, offset: Offset(0, 5))
           ],
         ),
-        child: const Icon(Icons.arrow_back, color: white, size: 32),
+        child: const AppIcon(AppGlyph.back, color: white, size: 32),
       ),
     );
   }
@@ -87,7 +88,7 @@ class MafiaUi {
       ),
       child: Row(
         children: [
-          const Icon(Icons.search, color: blue, size: 24),
+          const AppIcon(AppGlyph.search, color: blue, size: 24),
           const SizedBox(width: 12),
           Expanded(
             child: TextField(

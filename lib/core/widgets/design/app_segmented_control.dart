@@ -1,5 +1,6 @@
 // Created by Hamza Ali on 2026-11-25.
 import 'package:flutter/material.dart';
+import 'app_icon.dart';
 import '../../theme/app_gradients.dart';
 import '../../theme/app_typography.dart';
 import 'app_surface.dart';
@@ -10,9 +11,13 @@ class AppSegmentedControl extends StatelessWidget {
       required this.labels,
       required this.selectedIndex,
       required this.onSelected,
-      this.icons});
+      this.icons,
+      this.trailing,
+      this.enabledIndices});
   final List<String> labels;
-  final List<IconData>? icons;
+  final List<AppGlyph>? icons;
+  final List<Widget>? trailing;
+  final Set<int>? enabledIndices;
   final int selectedIndex;
   final ValueChanged<int> onSelected;
   @override
@@ -26,8 +31,11 @@ class AppSegmentedControl extends StatelessWidget {
                   child: Semantics(
                       selected: selectedIndex == index,
                       button: true,
+                      enabled: enabledIndices?.contains(index) ?? true,
                       child: InkWell(
-                          onTap: () => onSelected(index),
+                          onTap: enabledIndices?.contains(index) == false
+                              ? null
+                              : () => onSelected(index),
                           borderRadius: BorderRadius.circular(14),
                           child: Ink(
                               decoration: BoxDecoration(
@@ -41,12 +49,17 @@ class AppSegmentedControl extends StatelessWidget {
                                   mainAxisAlignment: MainAxisAlignment.center,
                                   children: [
                                     if (icons != null) ...[
-                                      Icon(icons![index], size: 18),
+                                      AppIcon.inButton(
+                                          AppIcon(icons![index], size: 18),
+                                          enabled:
+                                              enabledIndices?.contains(index) ??
+                                                  true),
                                       const SizedBox(width: 6)
                                     ],
                                     Flexible(
                                         child: Text(labels[index],
                                             overflow: TextOverflow.ellipsis,
                                             style: AppTypography.uiCaption)),
+                                    if (trailing != null) trailing![index],
                                   ]))))))));
 }

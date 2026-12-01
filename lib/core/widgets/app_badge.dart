@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'design/app_icon.dart';
 import '../theme/app_colors.dart';
 import '../theme/app_radii.dart';
 import '../theme/app_spacing.dart';
@@ -9,7 +10,7 @@ enum AppBadgeVariant { primary, secondary, success, warning, danger, ghost, publ
 /// Reusable badge / chip component for the Mafia-Wars design system.
 class AppBadge extends StatelessWidget {
   final String label;
-  final IconData? icon;
+  final AppGlyph? icon;
   final AppBadgeVariant variant;
   final Color? customColor;
 
@@ -71,7 +72,7 @@ class AppBadge extends StatelessWidget {
         mainAxisSize: MainAxisSize.min,
         children: [
           if (icon != null) ...[
-            Icon(icon, size: 12, color: badgeColor),
+            AppIcon(icon, size: 12, color: badgeColor),
             AppSpacing.gapXs,
           ],
           Text(

@@ -1,5 +1,6 @@
 // Created by Hamza Ali on 2026-11-25.
 import 'package:flutter/material.dart';
+import 'app_icon.dart';
 import '../../theme/app_typography.dart';
 import 'app_icon_button.dart';
 
@@ -11,7 +12,7 @@ class PageHeader extends StatelessWidget {
   final Widget? trailing;
   @override
   Widget build(BuildContext context) => Row(children: [
-        AppIconButton(icon: Icons.arrow_back, label: 'Back', onPressed: onBack),
+        AppIconButton(icon: AppGlyph.back, label: 'Back', onPressed: onBack),
         Expanded(
             child: Padding(
                 padding: const EdgeInsets.symmetric(horizontal: 12),

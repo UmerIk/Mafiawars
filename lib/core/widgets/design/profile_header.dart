@@ -1,5 +1,6 @@
 // Created by Hamza Ali on 2026-11-25.
 import 'package:flutter/material.dart';
+import 'app_icon.dart';
 import '../../theme/app_gradients.dart';
 import '../../theme/app_typography.dart';
 import 'agent_avatar.dart';
@@ -11,16 +12,17 @@ class ProfileHeader extends StatelessWidget {
       required this.name,
       required this.avatar,
       required this.onEdit,
+      required this.onOpen,
       this.subtitle});
   final String name, avatar;
   final String? subtitle;
-  final VoidCallback onEdit;
+  final VoidCallback onEdit, onOpen;
   @override
   Widget build(BuildContext context) => AppSurface(
       radius: 32,
       gradient: AppGradients.profile,
       padding: const EdgeInsets.fromLTRB(6, 4, 16, 4),
-      onTap: onEdit,
+      onTap: onOpen,
       child: Row(children: [
         AgentAvatar(value: avatar, size: 56),
         const SizedBox(width: 10),
@@ -36,6 +38,6 @@ class ProfileHeader extends StatelessWidget {
         IconButton(
             tooltip: 'Edit profile',
             onPressed: onEdit,
-            icon: const Icon(Icons.edit_rounded, size: 28)),
+            icon: const AppIcon(AppGlyph.edit, size: 28)),
       ]));
 }

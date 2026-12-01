@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'design/app_icon.dart';
 import '../theme/app_colors.dart';
 import '../theme/app_gradients.dart';
 import '../theme/app_typography.dart';
@@ -11,7 +12,7 @@ class AppButton extends StatelessWidget {
   final String text;
   final VoidCallback? onPressed;
   final AppButtonVariant variant;
-  final IconData? icon;
+  final AppGlyph? icon;
   final Widget? leading;
   final Widget? trailing;
   final bool isLoading;
@@ -19,6 +20,7 @@ class AppButton extends StatelessWidget {
   final EdgeInsets? padding;
   final bool compact;
   final double height;
+  final double? fontSize;
 
   const AppButton(
       {super.key,
@@ -32,7 +34,8 @@ class AppButton extends StatelessWidget {
       this.isFullWidth = false,
       this.padding,
       this.compact = false,
-      this.height = 60});
+      this.height = 60,
+      this.fontSize});
 
   @override
   Widget build(BuildContext context) {
@@ -58,16 +61,23 @@ class AppButton extends StatelessWidget {
         mainAxisAlignment: MainAxisAlignment.center,
         children: [
           if (leading != null || icon != null) ...[
-            leading ?? Icon(icon, size: compact ? 14 : 22, color: color),
+            AppIcon.inButton(
+              leading ?? AppIcon(icon, size: compact ? 14 : 22, color: color),
+              enabled: !disabled,
+            ),
             SizedBox(width: compact ? 4 : 10)
           ],
           Flexible(
               child: Text(text,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: AppTypography.uiBody
-                      .copyWith(color: color, fontSize: compact ? 12 : 16))),
-          if (trailing != null) ...[const SizedBox(width: 10), trailing!],
+                  style: AppTypography.uiBody.copyWith(
+                      color: color,
+                      fontSize: fontSize ?? (compact ? 12 : 16)))),
+          if (trailing != null) ...[
+            const SizedBox(width: 10),
+            AppIcon.inButton(trailing!, enabled: !disabled),
+          ],
         ]);
     return Semantics(
         button: true,

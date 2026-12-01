@@ -12,7 +12,20 @@
           "package_name": "com.devruptors.mafiawars"
         }
       },
-      "oauth_client": [],
+      "oauth_client": [
+        {
+          "client_id": "668432810028-muva4hjo4pjc083qqmk4dkbtanfv9le0.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.devruptors.mafiawars",
+            "certificate_hash": "3072332f7af57b8fd75732d28632d1ea7666b81a"
+          }
+        },
+        {
+          "client_id": "668432810028-43n21tltjsl26ducg41ja148qp94oen0.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
       "api_key": [
         {
           "current_key": "AIzaSyDTNXRIF1IRcfjufQkx_JjnRHpD1gycG7U"
@@ -20,7 +33,12 @@
       ],
       "services": {
         "appinvite_service": {
-          "other_platform_oauth_client": []
+          "other_platform_oauth_client": [
+            {
+              "client_id": "668432810028-43n21tltjsl26ducg41ja148qp94oen0.apps.googleusercontent.com",
+              "client_type": 3
+            }
+          ]
         }
       }
     }

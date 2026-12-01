@@ -1,6 +1,7 @@
 // Created by Hamza Ali on 2026-11-25.
 import 'package:flutter/material.dart';
 import '../../theme/app_typography.dart';
+import '../../theme/app_gradients.dart';
 import 'app_surface.dart';
 
 /// Presentation-only role card; role/team information is supplied by the feature.
@@ -18,14 +19,23 @@ class AgentRoleCard extends StatelessWidget {
   final List<String> mission, victory;
   final List<Widget> teammates;
   @override
-  Widget build(BuildContext context) =>
-      Column(mainAxisSize: MainAxisSize.min, children: [
-        Image.asset(artwork,
-            height: 210, fit: BoxFit.contain, excludeFromSemantics: true),
-        AppSurface(
-            radius: 16,
-            borderGradient: LinearGradient(colors: [color, color]),
-            padding: const EdgeInsets.all(18),
+  Widget build(BuildContext context) => AppSurface(
+        radius: 20,
+        glass: true,
+        gradient: AppGradients.phasePanel,
+        borderGradient: LinearGradient(colors: [color, color.withOpacity(.35)]),
+        child: Column(mainAxisSize: MainAxisSize.min, children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 10, 16, 0),
+            child: Image.asset(artwork,
+                height: 218, fit: BoxFit.contain, excludeFromSemantics: true),
+          ),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16),
+            child: Divider(height: 1, color: color.withOpacity(.5)),
+          ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(18, 8, 18, 20),
             child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
@@ -35,14 +45,17 @@ class AgentRoleCard extends StatelessWidget {
                           .copyWith(color: color, fontSize: 30)),
                   if (teammates.isNotEmpty)
                     Padding(
-                        padding: const EdgeInsets.symmetric(vertical: 12),
-                        child: Wrap(spacing: 8, children: teammates)),
+                      padding: const EdgeInsets.symmetric(vertical: 12),
+                      child: Wrap(spacing: 8, children: teammates),
+                    ),
                   const SizedBox(height: 12),
                   _bullets('Your mission', mission),
                   const SizedBox(height: 12),
-                  _bullets('Victory condition', victory)
-                ])),
-      ]);
+                  _bullets('Victory condition', victory),
+                ]),
+          ),
+        ]),
+      );
   Widget _bullets(String heading, List<String> items) =>
       Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         Text(heading,
