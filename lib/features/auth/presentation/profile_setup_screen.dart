@@ -2,6 +2,7 @@ import 'dart:math';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import '../../../core/widgets/design/app_icon.dart';
 import '../../../core/design/app_assets.dart';
 import '../../../core/theme/app_colors.dart';
 import '../../../core/theme/app_typography.dart';
@@ -30,7 +31,11 @@ class _ProfileSetupScreenState extends ConsumerState<ProfileSetupScreen> {
   void initState() {
     super.initState();
     _seed = (
-      name: widget.isEditing ? widget.user?.displayName ?? '' : '',
+      name: widget.isEditing ||
+              widget.user?.profileSetupComplete == false &&
+                  widget.user?.isAnonymous == false
+          ? widget.user?.displayName ?? ''
+          : '',
       avatar: widget.isEditing && widget.user != null
           ? widget.user!.avatarUrl
           : AppAssets.avatarId(11)
@@ -53,11 +58,7 @@ class _ProfileSetupScreenState extends ConsumerState<ProfileSetupScreen> {
         .read(authControllerProvider.notifier)
         .updateProfile(displayName: draft.name.trim(), avatarUrl: draft.avatar);
     if (!mounted || ref.read(authControllerProvider).hasError) return;
-    if (widget.isEditing && context.canPop()) {
-      context.pop();
-    } else {
-      context.go('/lobby');
-    }
+    context.go('/lobby');
   }
 
   @override
@@ -72,7 +73,7 @@ class _ProfileSetupScreenState extends ConsumerState<ProfileSetupScreen> {
         Align(
             alignment: Alignment.centerLeft,
             child: AppIconButton(
-                icon: Icons.arrow_back,
+                icon: AppGlyph.back,
                 label: 'Back',
                 size: 48,
                 onPressed: auth.isLoading
@@ -129,7 +130,7 @@ class _ProfileSetupScreenState extends ConsumerState<ProfileSetupScreen> {
           labelText: 'Choose your codename',
           hintText: 'Enter your name',
           autofillHints: const [AutofillHints.nickname],
-          prefixIcon: const Icon(Icons.badge_outlined,
+          prefixIcon: const AppIcon(AppGlyph.agent,
               color: AppColors.figmaCyan, size: 20),
           suffixIcon: IconButton(
               tooltip: 'Suggest a codename',
@@ -141,8 +142,10 @@ class _ProfileSetupScreenState extends ConsumerState<ProfileSetupScreen> {
                       _nameController.text = name;
                       form.setName(name);
                     },
-              icon: const Icon(Icons.casino_outlined,
-                  color: AppColors.figmaPink, size: 20)),
+              icon: AppIcon.inButton(
+                const AppIcon(AppGlyph.refresh, color: AppColors.figmaPink, size: 20),
+                enabled: !auth.isLoading,
+              )),
           enabled: !auth.isLoading,
           onChanged: form.setName,
           errorText: draft.submitted ? draft.nameError : null,
@@ -158,7 +161,7 @@ class _ProfileSetupScreenState extends ConsumerState<ProfileSetupScreen> {
                 textAlign: TextAlign.center)),
       const SizedBox(height: 48),
       AppButton(
-          text: 'Continue',
+          text: widget.isEditing ? 'Save' : 'Continue',
           isFullWidth: true,
           isLoading: auth.isLoading,
           onPressed: auth.isLoading ? null : _save),

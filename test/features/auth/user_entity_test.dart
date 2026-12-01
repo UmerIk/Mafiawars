@@ -11,6 +11,8 @@ void main() {
       createdAt: now,
       gamesPlayed: 10,
       wins: 7,
+      winsAsMafia: 3,
+      winsAsCitizen: 4,
     );
 
     test('should properly serialize to JSON and deserialize from JSON', () {
@@ -20,6 +22,8 @@ void main() {
       expect(json['avatarUrl'], 'https://example.com/avatar.png');
       expect(json['gamesPlayed'], 10);
       expect(json['wins'], 7);
+      expect(json['winsAsMafia'], 3);
+      expect(json['winsAsCitizen'], 4);
 
       final deserialized = UserEntity.fromJson(json);
       expect(deserialized.uid, testUser.uid);
@@ -27,6 +31,8 @@ void main() {
       expect(deserialized.avatarUrl, testUser.avatarUrl);
       expect(deserialized.gamesPlayed, testUser.gamesPlayed);
       expect(deserialized.wins, testUser.wins);
+      expect(deserialized.winsAsMafia, testUser.winsAsMafia);
+      expect(deserialized.winsAsCitizen, testUser.winsAsCitizen);
     });
 
     test('copyWith should copy properties correctly', () {

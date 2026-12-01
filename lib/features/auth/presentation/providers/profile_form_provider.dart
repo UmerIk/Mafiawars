@@ -6,12 +6,13 @@ import '../../domain/entities/user_entity.dart';
 /// Existing saved avatar IDs identify completed setup without a backend field.
 /// Custom profiles from older clients remain valid; generated defaults do not.
 bool hasCompletedProfile(UserEntity user) =>
-    user.displayName.trim().isNotEmpty &&
-    (AppAssets.avatarIndex(user.avatarUrl) != null ||
-        user.avatarUrl.startsWith('assets/') ||
-        (user.displayName != 'Agent47' &&
-            user.displayName != 'Agent' &&
-            !user.displayName.startsWith('Agent_')));
+    user.profileSetupComplete ??
+    (user.displayName.trim().isNotEmpty &&
+        (AppAssets.avatarIndex(user.avatarUrl) != null ||
+            user.avatarUrl.startsWith('assets/') ||
+            (user.displayName != 'Agent47' &&
+                user.displayName != 'Agent' &&
+                !user.displayName.startsWith('Agent_'))));
 
 final profileSetupPendingProvider = StateProvider<bool>((ref) => false);
 

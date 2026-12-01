@@ -6,6 +6,10 @@ import 'package:my_flutter_app/features/auth/presentation/providers/auth_provide
 
 class FakeAuthRepository implements AuthRepository {
   UserEntity? mockUser;
+  UserEntity? googleProfile;
+
+  @override
+  Future<UserEntity?> signInWithGoogle() async => mockUser = googleProfile;
 
   @override
   Stream<UserEntity?> get authStateChanges => Stream.value(mockUser);
@@ -25,9 +29,11 @@ class FakeAuthRepository implements AuthRepository {
   }
 
   @override
-  Future<void> updateProfile({required String displayName, required String avatarUrl}) async {
+  Future<void> updateProfile(
+      {required String displayName, required String avatarUrl}) async {
     if (mockUser != null) {
-      mockUser = mockUser!.copyWith(displayName: displayName, avatarUrl: avatarUrl);
+      mockUser =
+          mockUser!.copyWith(displayName: displayName, avatarUrl: avatarUrl);
     }
   }
 
@@ -68,12 +74,41 @@ void main() {
     expect(fakeRepo.currentUser?.displayName, 'TestAgent');
   });
 
-  test('updateProfile updates repo and invalidates authStateChangesProvider', () async {
+  test('updateProfile updates repo and invalidates authStateChangesProvider',
+      () async {
     final controller = container.read(authControllerProvider.notifier);
     await controller.signInAnonymously(displayName: 'OriginalName');
 
-    await controller.updateProfile(displayName: 'NewName', avatarUrl: 'new_url');
+    await controller.updateProfile(
+        displayName: 'NewName', avatarUrl: 'new_url');
     expect(fakeRepo.currentUser?.displayName, 'NewName');
     expect(fakeRepo.currentUser?.avatarUrl, 'new_url');
+  });
+  test('Google sign-in returns the saved profile after signing out', () async {
+    fakeRepo.googleProfile = UserEntity(
+      uid: 'stable-google-uid',
+      displayName: 'Existing Agent',
+      avatarUrl: 'avatar_16',
+      createdAt: DateTime.utc(2026),
+      gamesPlayed: 12,
+      wins: 4,
+      profileSetupComplete: true,
+    );
+    final controller = container.read(authControllerProvider.notifier);
+    final first = await controller.signInWithGoogle();
+    await controller.signOut();
+    final returning = await controller.signInWithGoogle();
+
+    expect(returning?.uid, first?.uid);
+    expect(returning?.displayName, 'Existing Agent');
+    expect(returning?.gamesPlayed, 12);
+    expect(returning?.profileSetupComplete, true);
+  });
+
+  test('cancelling Google sign-in leaves the controller idle', () async {
+    final controller = container.read(authControllerProvider.notifier);
+    expect(await controller.signInWithGoogle(), isNull);
+    expect(container.read(authControllerProvider).hasError, isFalse);
+    expect(container.read(authControllerProvider).isLoading, isFalse);
   });
 }

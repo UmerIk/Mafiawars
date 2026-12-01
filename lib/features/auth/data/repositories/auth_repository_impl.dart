@@ -1,7 +1,12 @@
+import 'dart:developer' as developer;
+
+import 'package:flutter/foundation.dart';
+import 'package:google_sign_in/google_sign_in.dart';
 import 'package:firebase_auth/firebase_auth.dart' as fb_auth;
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_core/firebase_core.dart';
 
+import '../../domain/display_name_search.dart';
 import '../../domain/entities/user_entity.dart';
 import '../../domain/repositories/auth_repository.dart';
 import '../models/user_model.dart';
@@ -9,6 +14,7 @@ import '../models/user_model.dart';
 class AuthRepositoryImpl implements AuthRepository {
   final fb_auth.FirebaseAuth? _firebaseAuthOverride;
   final FirebaseFirestore? _firestoreOverride;
+  final GoogleSignIn _googleSignIn = GoogleSignIn();
 
   AuthRepositoryImpl({
     fb_auth.FirebaseAuth? firebaseAuth,
@@ -34,27 +40,25 @@ class AuthRepositoryImpl implements AuthRepository {
 
   @override
   Stream<UserEntity?> get authStateChanges {
-    try {
-      if (Firebase.apps.isEmpty) return Stream.value(null);
-      return _firebaseAuth.authStateChanges().asyncMap((firebaseUser) async {
-        if (firebaseUser == null) return null;
-        return await getUserProfile(firebaseUser.uid);
-      });
-    } catch (_) {
+    if (_firebaseAuthOverride == null && Firebase.apps.isEmpty) {
       return Stream.value(null);
     }
+    return _firebaseAuth.authStateChanges().asyncMap(
+          (user) async => user == null ? null : _loadOrCreateProfile(user),
+        );
   }
 
   @override
   UserEntity? get currentUser {
     try {
-      if (Firebase.apps.isEmpty) return null;
+      if (_firebaseAuthOverride == null && Firebase.apps.isEmpty) return null;
       final fbUser = _firebaseAuth.currentUser;
       if (fbUser == null) return null;
       return UserEntity(
         uid: fbUser.uid,
         displayName: fbUser.displayName ?? 'Agent',
         avatarUrl: fbUser.photoURL ?? '',
+        isAnonymous: fbUser.isAnonymous,
         createdAt: fbUser.metadata.creationTime ?? DateTime.now(),
       );
     } catch (_) {
@@ -63,66 +67,126 @@ class AuthRepositoryImpl implements AuthRepository {
   }
 
   @override
-  Future<UserEntity> signInAnonymously({required String displayName}) async {
-    final credential = await _firebaseAuth.signInAnonymously();
-    final fbUser = credential.user;
-    if (fbUser == null) {
-      throw Exception('Anonymous sign-in failed: no user returned.');
-    }
-
-    final userRef = _firestore.collection('users').doc(fbUser.uid);
-    final docSnapshot = await userRef.get();
-
-    UserEntity userEntity;
-    if (docSnapshot.exists) {
-      userEntity = UserModel.fromFirestore(docSnapshot);
+  Future<UserEntity?> signInWithGoogle() async {
+    final auth = _firebaseAuth;
+    final guest = auth.currentUser;
+    final linkGuest = guest?.isAnonymous == true;
+    final fb_auth.UserCredential result;
+    if (kIsWeb) {
+      final provider = fb_auth.GoogleAuthProvider()
+        ..setCustomParameters({'prompt': 'select_account'});
+      result = linkGuest
+          ? await guest!.linkWithPopup(provider)
+          : await auth.signInWithPopup(provider);
     } else {
-      userEntity = UserEntity(
-        uid: fbUser.uid,
-        displayName: displayName.trim().isEmpty ? 'Agent_${fbUser.uid.substring(0, 4)}' : displayName.trim(),
-        avatarUrl: 'https://api.dicebear.com/7.x/bottts/svg?seed=${fbUser.uid}',
-        createdAt: DateTime.now(),
+      final account = await _googleSignIn.signIn();
+      if (account == null) return null;
+      final tokens = await account.authentication;
+      final credential = fb_auth.GoogleAuthProvider.credential(
+        idToken: tokens.idToken,
+        accessToken: tokens.accessToken,
       );
-      await userRef.set(UserModel.fromEntity(userEntity).toFirestore());
+      result = linkGuest
+          ? await guest!.linkWithCredential(credential)
+          : await auth.signInWithCredential(credential);
     }
-
-    return userEntity;
+    final user = result.user;
+    if (user == null) {
+      throw fb_auth.FirebaseAuthException(code: 'missing-authenticated-user');
+    }
+    return _loadOrCreateProfile(user);
   }
 
   @override
-  Future<void> updateProfile({required String displayName, required String avatarUrl}) async {
+  Future<UserEntity> signInAnonymously({required String displayName}) async {
+    final credential = await _firebaseAuth.signInAnonymously();
+    final user = credential.user;
+    if (user == null) {
+      throw fb_auth.FirebaseAuthException(code: 'missing-authenticated-user');
+    }
+    return _loadOrCreateProfile(user, suggestedName: displayName);
+  }
+
+  Future<UserEntity> _loadOrCreateProfile(fb_auth.User user,
+      {String? suggestedName}) async {
+    final userRef = _firestore.collection('users').doc(user.uid);
+    final existing = await userRef.get();
+    final model = _savedProfile(existing);
+    if (model != null) return model.copyWith(isAnonymous: user.isAnonymous);
+
+    // Auth state and the sign-in action may load a new profile simultaneously.
+    // Recheck inside the write transaction to preserve the existing Firebase UID.
+    return _firestore.runTransaction((transaction) async {
+      final snapshot = await transaction.get(userRef);
+      final saved = _savedProfile(snapshot);
+      if (saved != null) return saved.copyWith(isAnonymous: user.isAnonymous);
+      final supplied = (suggestedName ?? user.displayName ?? '').trim();
+      final name = supplied.isEmpty
+          ? 'Agent_${user.uid.length < 4 ? user.uid : user.uid.substring(0, 4)}'
+          : String.fromCharCodes(supplied.runes.take(30));
+      final existingFields = UserModel.fromFirestore(snapshot);
+      final newUser = UserEntity(
+        uid: user.uid,
+        displayName: name,
+        avatarUrl: 'https://api.dicebear.com/7.x/bottts/svg?seed=${user.uid}',
+        createdAt: user.metadata.creationTime ?? existingFields.createdAt,
+        gamesPlayed: existingFields.gamesPlayed,
+        wins: existingFields.wins,
+        winsAsMafia: existingFields.winsAsMafia,
+        winsAsCitizen: existingFields.winsAsCitizen,
+        userStatus: existingFields.userStatus,
+        profileSetupComplete: false,
+        isAnonymous: user.isAnonymous,
+      );
+      transaction.set(userRef, UserModel.fromEntity(newUser).toFirestore(),
+          SetOptions(merge: true));
+      return newUser;
+    });
+  }
+
+  UserModel? _savedProfile(DocumentSnapshot<Map<String, dynamic>> snapshot) {
+    final name = snapshot.data()?['displayName'];
+    return name is String && name.trim().isNotEmpty
+        ? UserModel.fromFirestore(snapshot)
+        : null;
+  }
+
+  @override
+  Future<void> updateProfile(
+      {required String displayName, required String avatarUrl}) async {
     final fbUser = _firebaseAuth.currentUser;
     if (fbUser == null) throw Exception('No authenticated user found.');
 
     final userRef = _firestore.collection('users').doc(fbUser.uid);
     await userRef.update({
       'displayName': displayName.trim(),
+      UserModel.displayNameSearchField: normalizeDisplayName(displayName),
       'avatarUrl': avatarUrl,
+      UserModel.profileSetupCompleteField: true,
     });
   }
 
   @override
   Future<void> signOut() async {
+    final usedGoogle = _firebaseAuth.currentUser?.providerData
+            .any((provider) => provider.providerId == 'google.com') ??
+        false;
     await _firebaseAuth.signOut();
+    if (!kIsWeb && usedGoogle) {
+      try {
+        await _googleSignIn.signOut();
+      } catch (error, stackTrace) {
+        developer.log('Could not clear the native Google sign-in session',
+            name: 'Authentication', error: error, stackTrace: stackTrace);
+      }
+    }
   }
 
   @override
   Future<UserEntity?> getUserProfile(String uid) async {
-    try {
-      final doc = await _firestore.collection('users').doc(uid).get();
-      if (!doc.exists) {
-        final newUser = UserEntity(
-          uid: uid,
-          displayName: 'Agent_${uid.substring(0, 4)}',
-          avatarUrl: 'https://api.dicebear.com/7.x/bottts/svg?seed=$uid',
-          createdAt: DateTime.now(),
-  );
-        await _firestore.collection('users').doc(uid).set(UserModel.fromEntity(newUser).toFirestore());
-        return newUser;
-      }
-      return UserModel.fromFirestore(doc);
-    } catch (e) {
-      return null;
-    }
+    final current = _firebaseAuth.currentUser;
+    if (current?.uid == uid) return _loadOrCreateProfile(current!);
+    final doc = await _firestore.collection('users').doc(uid).get();
+    return doc.exists ? UserModel.fromFirestore(doc) : null;
   }
 }

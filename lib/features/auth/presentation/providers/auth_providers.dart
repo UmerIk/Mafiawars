@@ -1,3 +1,7 @@
+import 'dart:developer' as developer;
+
+import 'package:firebase_auth/firebase_auth.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'profile_form_provider.dart';
 import '../../data/repositories/auth_repository_impl.dart';
@@ -19,6 +23,38 @@ class AuthController extends StateNotifier<AsyncValue<void>> {
 
   AuthController(this._authRepository, this._ref)
       : super(const AsyncValue.data(null));
+
+  Future<UserEntity?> signInWithGoogle() async {
+    if (state.isLoading) return null;
+    state = const AsyncValue.loading();
+    try {
+      final profile = await _authRepository.signInWithGoogle();
+      if (profile != null) {
+        _ref.read(profileSetupPendingProvider.notifier).state = false;
+        // Linking updates the account without firing an auth-state change.
+        _ref.invalidate(authStateChangesProvider);
+      }
+      state = const AsyncValue.data(null);
+      return profile;
+    } catch (error, stackTrace) {
+      if (error
+          case FirebaseAuthException(
+                code: 'popup-closed-by-user' ||
+                    'cancelled-popup-request' ||
+                    'web-context-canceled'
+              ) ||
+              PlatformException(
+                code: 'sign_in_canceled' || 'sign_in_cancelled'
+              )) {
+        state = const AsyncValue.data(null);
+        return null;
+      }
+      developer.log('Google sign-in or profile restoration failed',
+          name: 'Authentication', error: error, stackTrace: stackTrace);
+      state = AsyncValue.error(error, stackTrace);
+      return null;
+    }
+  }
 
   Future<void> signInAnonymously({required String displayName}) async {
     _ref.read(profileSetupPendingProvider.notifier).state = true;
@@ -43,6 +79,7 @@ class AuthController extends StateNotifier<AsyncValue<void>> {
   }
 
   Future<void> signOut() async {
+    if (state.isLoading) return;
     state = const AsyncValue.loading();
     state = await AsyncValue.guard(() => _authRepository.signOut());
     if (!state.hasError) {

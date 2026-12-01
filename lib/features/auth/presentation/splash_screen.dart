@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import '../../../core/design/app_assets.dart';
 import '../../../core/theme/app_gradients.dart';
+import '../../../core/widgets/design/mafia_page.dart';
 import 'providers/auth_providers.dart';
 import 'providers/profile_form_provider.dart';
 
@@ -25,11 +26,18 @@ class _SplashScreenState extends ConsumerState<SplashScreen> {
         if (mounted) context.go('/');
         return;
       }
-      final user = await repository.getUserProfile(current.uid);
-      if (!mounted) return;
-      context.go(user != null && hasCompletedProfile(user)
-          ? '/lobby'
-          : '/profile_setup');
+      try {
+        final user = await repository.getUserProfile(current.uid);
+        if (!mounted) return;
+        context.go(
+            user != null && hasCompletedProfile(user)
+                ? '/lobby'
+                : '/profile_setup',
+            extra: user);
+      } catch (error, stackTrace) {
+        debugPrint('Could not restore saved profile: $error\n$stackTrace');
+        if (mounted) context.go('/lobby');
+      }
     });
   }
 
@@ -43,15 +51,21 @@ class _SplashScreenState extends ConsumerState<SplashScreen> {
   Widget build(BuildContext context) => const Scaffold(
       body: DecoratedBox(
           decoration: BoxDecoration(gradient: AppGradients.splash),
-          child: Center(
-              child: FractionallySizedBox(
-                  widthFactor: .6, child: _SplashLogo()))));
+          child: SafeArea(
+            child: Padding(
+              padding: EdgeInsets.only(top: MafiaPage.topMargin),
+              child: Center(
+                  child: FractionallySizedBox(
+                      widthFactor: .66, child: _SplashLogo())),
+            ),
+          )));
+
 }
 
 class _SplashLogo extends StatelessWidget {
   const _SplashLogo();
   @override
   Widget build(BuildContext context) => ConstrainedBox(
-      constraints: const BoxConstraints(maxWidth: 280),
+      constraints: const BoxConstraints(maxWidth: 305),
       child: Image.asset(AppAssets.logo, semanticLabel: 'Mafia Wars'));
 }
