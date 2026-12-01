@@ -5,25 +5,29 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:google_fonts/google_fonts.dart';
 
+import '../../../core/widgets/design/app_icon.dart';
+import '../../../core/widgets/design/app_dialog.dart';
+import '../../../core/widgets/design/app_sheet.dart';
+import '../../../core/widgets/design/mafia_page.dart';
+import '../../../core/widgets/app_button.dart';
+import '../domain/room_access_error.dart';
+import '../domain/game_phase_timing.dart';
 import '../../audio/providers/audio_providers.dart';
+import '../../audio/livekit_audio_service.dart';
+import 'widgets/elimination_decision_dialog.dart';
+import 'widgets/game_results_view.dart';
 import '../../auth/presentation/providers/auth_providers.dart';
 import '../../social/presentation/providers/social_providers.dart';
 import '../../social/presentation/widgets/invite_friends_dialog.dart';
-import '../data/models/game_room_model.dart';
+import '../../social/presentation/widgets/user_profile_dialog.dart';
 import '../domain/entities/game_room_entity.dart';
 import 'providers/game_providers.dart';
-import 'providers/briefing_providers.dart';
-import 'providers/night_action_provider.dart';
 import 'widgets/night_game_view.dart';
 import 'widgets/day_game_view.dart';
-import 'providers/day_game_provider.dart';
 import 'widgets/room_lobby_view.dart';
 import 'widgets/room_briefing_view.dart';
 import 'widgets/animated_unread_badge.dart';
-import 'widgets/floating_audio_controls.dart';
 import 'widgets/game_chat_drawer.dart';
-import 'widgets/google_meet_player_card.dart';
-import 'widgets/moderator_narration_banner.dart';
 
 class GameScreen extends ConsumerStatefulWidget {
   final String gameId;
@@ -35,15 +39,15 @@ class GameScreen extends ConsumerStatefulWidget {
 }
 
 class _GameScreenState extends ConsumerState<GameScreen> {
-  bool _revealRole = false;
-  String? _selectedActionTargetId;
-  String? _investigationResult;
-
   Timer? _countdownTimer;
-  int _remainingSeconds = 0;
 
   int _unreadChatCount = 0;
   bool _isChatDrawerOpen = false;
+  bool _roomSessionStarted = false;
+  ({bool alive, bool ghost})? _voiceState;
+  Future<void> _voiceTransition = Future.value();
+  bool _confirmingLeave = false;
+  DateTime? _narratedMafiaDeadline;
   final List<StreamSubscription?> _chatSubs = [];
   Set<String> _activeSubChannels = {};
 
@@ -51,32 +55,9 @@ class _GameScreenState extends ConsumerState<GameScreen> {
   void initState() {
     super.initState();
     _startTimerTicker();
-    _joinAudioSession();
-    _updateInGamePresence();
-  }
-
-  void _updateInGamePresence() {
-    Future.microtask(() {
-      try {
-        ref.read(socialRepositoryProvider).updateUserPresence('in_game');
-      } catch (_) {}
-    });
   }
 
   void _updateChatSubscriptions(PlayerRole? myRole, bool isAlive) {
-    // Unread message badge eligibility matrix:
-    // 1. Ghost chat (dead person):
-    //    - Mafia chat: True (if player is Mafia)
-    //    - Public chat: True
-    //    - Ghost chat: True
-    // 2. Mafia chat (alive mafias):
-    //    - Mafia chat: True
-    //    - Public chat: True
-    //    - Ghost chat: False
-    // 3. Civilians / Detective / Doctors (alive non-mafia):
-    //    - Mafia chat: False
-    //    - Public chat: True
-    //    - Ghost chat: False
     final Set<String> targetChannels = {'public'};
     if (myRole == PlayerRole.mafia) {
       targetChannels.add('mafia');
@@ -122,16 +103,55 @@ class _GameScreenState extends ConsumerState<GameScreen> {
     } catch (_) {}
   }
 
-  void _joinAudioSession() {
-    Future.microtask(() async {
+  void _syncRoomVoice(GameRoomEntity room, RoomPlayerEntity player) {
+    final ghost =
+        room.status == GameRoomStatus.inGame && player.canSpeakInGhostVoice;
+    final ghostAudio =
+        ghost ? ref.watch(ghostAudioServiceProvider(widget.gameId)) : null;
+    final next = (alive: player.isAlive, ghost: ghost);
+    final previous = _voiceState;
+    if (previous == next ||
+        room.status == GameRoomStatus.completed && previous == null) return;
+    _voiceState = next;
+
+    // Order death, rematch, and joins so a stale transition cannot open a mic.
+    _voiceTransition = _voiceTransition.then((_) async {
+      if (!mounted || _voiceState != next) return;
+      final main = ref.read(liveKitAudioServiceProvider);
       try {
-        await ref
-            .read(liveKitAudioServiceProvider)
-            .joinRoomAudio(widget.gameId);
-      } catch (e) {
-        debugPrint('LiveKit connection error: $e');
+        if (previous?.alive == false && next.alive) {
+          // A rematch needs a fresh main token after the server revoked publish.
+          await main.disconnect();
+        }
+        if (!next.alive && main.isConnected) {
+          await main.setMicrophoneEnabled(false);
+        }
+        if (!mounted || _voiceState != next) return;
+        if (room.status != GameRoomStatus.completed &&
+            (previous == null || !main.isConnected)) {
+          await main.joinRoomAudio(widget.gameId, enableMicrophone: next.alive);
+        }
+      } catch (error, stack) {
+        _reportVoiceFailure(error, stack);
+      }
+
+      if (!mounted || _voiceState != next || ghostAudio == null) return;
+      try {
+        // The Ghost token endpoint revokes main-room publishing before issuing
+        // the token, including if the local main microphone stop failed.
+        await ghostAudio.joinRoomAudio(widget.gameId);
+      } catch (error, stack) {
+        _reportVoiceFailure(error, stack);
       }
     });
+  }
+
+  void _reportVoiceFailure(Object error, StackTrace stack) {
+    debugPrint('Room voice transition failed: ${error.runtimeType}\n$stack');
+    if (mounted) {
+      ref.read(roomInlineFeedbackProvider(widget.gameId).notifier).state =
+          roomAudioErrorMessage(error);
+    }
   }
 
   @override
@@ -140,29 +160,37 @@ class _GameScreenState extends ConsumerState<GameScreen> {
     for (final sub in _chatSubs) {
       sub?.cancel();
     }
-    try {
-      ref.read(socialRepositoryProvider).updateUserPresence('online');
-    } catch (_) {}
     super.dispose();
   }
 
   void _startTimerTicker() {
     _countdownTimer = Timer.periodic(const Duration(seconds: 1), (_) {
-      final room = ref.read(activeRoomStreamProvider(widget.gameId)).value;
-      if (room != null && room.phaseEndTime != null) {
-        final diff = room.phaseEndTime!.difference(DateTime.now()).inSeconds;
-        setState(() {
-          _remainingSeconds = diff > 0 ? diff : 0;
-        });
+      if (!_roomSessionStarted) return;
+      final room =
+          ref.read(activeRoomStreamProvider(widget.gameId)).valueOrNull;
+      if (room == null || room.status != GameRoomStatus.inGame) return;
 
-        final currentUser = ref.read(authRepositoryProvider).currentUser;
-        if (diff <= 0 &&
-            room.hostId == currentUser?.uid &&
-            room.status == GameRoomStatus.inGame) {
-          ref
-              .read(gameControllerProvider.notifier)
-              .advanceGamePhase(widget.gameId);
-        }
+      final now = DateTime.now();
+      final deadline = room.phaseEndTime;
+      if (room.phase == GamePhase.nightMafia &&
+          deadline != null &&
+          _narratedMafiaDeadline != deadline &&
+          GamePhaseTiming.secondsUntil(
+                  deadline.subtract(GamePhaseTiming.nightAction), now) ==
+              0) {
+        _narratedMafiaDeadline = deadline;
+        _playPhaseNarration(GamePhase.nightMafia, null);
+      }
+      final expired = deadline == null
+          ? room.isSunrisePending
+          : GamePhaseTiming.secondsUntil(deadline, now) == 0;
+      final currentUser = ref.read(authRepositoryProvider).currentUser;
+      if (expired &&
+          room.hostId == currentUser?.uid &&
+          !ref.read(gameControllerProvider).isLoading) {
+        ref
+            .read(gameControllerProvider.notifier)
+            .advanceGamePhase(widget.gameId);
       }
     });
   }
@@ -172,105 +200,67 @@ class _GameScreenState extends ConsumerState<GameScreen> {
     final script = moderator.getPhaseNarrationScript(phase,
         winningFaction: winningFaction);
     ref.read(narratorPlayerServiceProvider).playNarrationScript(script);
-
-    if (phase == GamePhase.nightMafia) {
-      _showPhasePopup('IT\'S NIGHT TIME 🌙',
-          'Close your eyes. Secret night actions begin now.');
-    } else if (phase == GamePhase.dayDiscussion) {
-      _showPhasePopup('DAY HAS ARRIVED ☀️',
-          'Open your eyes. City discussion & 3 Night Facts revealed!');
-    }
-  }
-
-  void _showPhasePopup(String title, String subtitle) {
-    if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        backgroundColor: const Color(0xFF1F2833),
-        duration: const Duration(seconds: 4),
-        content: Row(
-          children: [
-            const Icon(Icons.info_outline, color: Color(0xFFFF1E56)),
-            const SizedBox(width: 12),
-            Expanded(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(title,
-                      style: GoogleFonts.cinzel(
-                          color: const Color(0xFFFF1E56),
-                          fontWeight: FontWeight.bold)),
-                  Text(subtitle,
-                      style:
-                          const TextStyle(color: Colors.white70, fontSize: 11)),
-                ],
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  bool _canSelectTarget(PlayerRole? myRole, GamePhase phase, bool isAlive) {
-    if (!isAlive) return false;
-
-    switch (phase) {
-      case GamePhase.nightMafia:
-        return myRole == PlayerRole.mafia;
-      case GamePhase.nightDoctor:
-        return myRole == PlayerRole.doctor;
-      case GamePhase.nightDetective:
-        return myRole == PlayerRole.detective;
-      case GamePhase.dayDiscussion:
-      case GamePhase.dayVoting:
-        return true;
-      default:
-        return false;
-    }
   }
 
   Future<void> _leaveRoom() async {
-    final confirm = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        backgroundColor: const Color(0xFF1F2833),
-        title: const Text('Leave Room?', style: TextStyle(color: Colors.white)),
-        content: const Text(
-          'Are you sure you want to exit this game lobby?',
-          style: TextStyle(color: Colors.white70),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx, false),
-            child:
-                const Text('CANCEL', style: TextStyle(color: Colors.white60)),
-          ),
-          ElevatedButton(
-            onPressed: () => Navigator.pop(ctx, true),
-            style: ElevatedButton.styleFrom(
-                backgroundColor: const Color(0xFFFF1E56)),
-            child: const Text('LEAVE'),
-          ),
-        ],
-      ),
-    );
+    if (_confirmingLeave || ref.read(gameControllerProvider).isLoading) return;
+    _confirmingLeave = true;
+    try {
+      final inLobby = ref
+              .read(activeRoomStreamProvider(widget.gameId))
+              .valueOrNull
+              ?.status ==
+          GameRoomStatus.lobby;
+      final confirm = !inLobby ||
+          await AppDialog.confirm(
+                context,
+                title: 'Leave Room?',
+                message: 'Are you sure you want to exit this game lobby?',
+                action: 'Leave',
+              ) ==
+              true;
 
-    if (confirm == true) {
-      await ref.read(liveKitAudioServiceProvider).disconnect();
-      await ref.read(gameControllerProvider.notifier).leaveRoom(widget.gameId);
-      if (mounted) {
-        context.go('/lobby');
+      if (!mounted || !confirm || ref.read(gameControllerProvider).isLoading) {
+        return;
       }
+      await ref.read(gameControllerProvider.notifier).leaveRoom(widget.gameId);
+      if (!mounted) return;
+      final failure = ref.read(gameControllerProvider).error;
+      if (failure != null) {
+        ref.read(roomInlineFeedbackProvider(widget.gameId).notifier).state =
+            failure is RoomAccessError
+                ? failure.message
+                : 'Couldn’t leave the room. Please try again.';
+        return;
+      }
+      try {
+        await ref.read(liveKitAudioServiceProvider).disconnect();
+      } catch (error, stackTrace) {
+        debugPrint('Could not disconnect room audio: $error\n$stackTrace');
+      }
+      if (mounted) context.go('/lobby');
+    } finally {
+      _confirmingLeave = false;
     }
   }
 
-  void _copyCode(String code) {
-    Clipboard.setData(ClipboardData(text: code));
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text('Room code $code copied to clipboard!')),
-    );
+  Future<void> _backFromRoom() async {
+    final room = ref.read(activeRoomStreamProvider(widget.gameId)).valueOrNull;
+    if (room?.status == GameRoomStatus.completed) {
+      await ref
+          .read(gameControllerProvider.notifier)
+          .resetRoomToLobby(widget.gameId);
+    } else {
+      await _leaveRoom();
+    }
+  }
+
+  Future<void> _copyCode(String code) async {
+    try {
+      await Clipboard.setData(ClipboardData(text: code));
+    } catch (error, stackTrace) {
+      debugPrint('Could not copy room code: $error\n$stackTrace');
+    }
   }
 
   void _openMultiChannelChatDrawer(PlayerRole? myRole, bool isAlive) {
@@ -279,10 +269,8 @@ class _GameScreenState extends ConsumerState<GameScreen> {
       _isChatDrawerOpen = true;
     });
 
-    showModalBottomSheet(
-      context: context,
-      backgroundColor: Colors.transparent,
-      isScrollControlled: true,
+    AppSheet.show<void>(
+      context,
       builder: (ctx) => Padding(
         padding: EdgeInsets.only(
           bottom: MediaQuery.of(ctx).viewInsets.bottom,
@@ -294,92 +282,37 @@ class _GameScreenState extends ConsumerState<GameScreen> {
         ),
       ),
     ).whenComplete(() {
-      setState(() => _isChatDrawerOpen = false);
+      if (mounted) setState(() => _isChatDrawerOpen = false);
     });
   }
 
   void _showPlayerActionDialog(RoomPlayerEntity player, PlayerRole? role) {
-    final currentUser = ref.read(authRepositoryProvider).currentUser;
-    final isMe = player.userId == currentUser?.uid;
-
-    showDialog(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        backgroundColor: const Color(0xFF1F2833),
-        title: Row(
-          children: [
-            CircleAvatar(
-              radius: 20,
-              backgroundColor: const Color(0xFFC70039),
-              backgroundImage: player.avatarUrl.isNotEmpty
-                  ? NetworkImage(player.avatarUrl)
-                  : null,
-              child: player.avatarUrl.isEmpty
-                  ? const Icon(Icons.person, color: Colors.white)
-                  : null,
-            ),
-            const SizedBox(width: 12),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(player.displayName,
-                      style: GoogleFonts.cinzel(
-                          color: Colors.white, fontSize: 16)),
-                  if (role != null)
-                    Text(
-                      'Role: ${role.title}',
-                      style: TextStyle(
-                          color: _getRoleColor(role),
-                          fontSize: 12,
-                          fontWeight: FontWeight.bold),
-                    ),
-                ],
-              ),
-            ),
-          ],
-        ),
-        content: Text(
-          isMe
-              ? 'This is your profile card.'
-              : 'Send a friend request to ${player.displayName}?',
-          style: const TextStyle(color: Colors.white70),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx),
-            child: const Text('CLOSE', style: TextStyle(color: Colors.white60)),
-          ),
-          if (!isMe)
-            ElevatedButton.icon(
-              onPressed: () async {
-                Navigator.pop(ctx);
-                try {
-                  await ref
-                      .read(socialRepositoryProvider)
-                      .sendFriendRequestToPlayer(player);
-                  if (mounted) {
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      SnackBar(
-                          content: Text(
-                              'Friend request sent to ${player.displayName}!')),
-                    );
-                  }
-                } catch (e) {
-                  if (mounted) {
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      SnackBar(content: Text('Error: $e')),
-                    );
-                  }
+    final currentUid = ref.read(authRepositoryProvider).currentUser?.uid;
+    UserProfileDialog.showAgent(
+      context,
+      uid: player.userId,
+      displayName: player.displayName,
+      avatarUrl: player.avatarUrl,
+      roleLabel: role == null ? null : 'Role: ${role.title}',
+      type: player.userId == currentUid
+          ? ProfileDialogType.ownProfile
+          : ProfileDialogType.newUser,
+      onPrimaryAction: player.userId == currentUid
+          ? null
+          : () async {
+              final repository = ref.read(socialRepositoryProvider);
+              try {
+                await repository.sendFriendRequestToPlayer(player);
+              } catch (error, stackTrace) {
+                debugPrint(
+                    'Could not send a friend request: $error\n$stackTrace');
+                if (mounted) {
+                  ref
+                      .read(roomInlineFeedbackProvider(widget.gameId).notifier)
+                      .state = 'Couldn’t send the friend request.';
                 }
-              },
-              style: ElevatedButton.styleFrom(
-                  backgroundColor: const Color(0xFFFF1E56)),
-              icon: const Icon(Icons.person_add, size: 18),
-              label: const Text('ADD FRIEND'),
-            ),
-        ],
-      ),
+              }
+            },
     );
   }
 
@@ -387,110 +320,58 @@ class _GameScreenState extends ConsumerState<GameScreen> {
     InviteFriendsDialog.show(context, roomId: room.roomId, roomCode: room.code);
   }
 
-  Future<void> _handleTargetAction(
-      String targetUserId, PlayerRole? myRole, GamePhase phase) async {
-    setState(() => _selectedActionTargetId = targetUserId);
-
-    if (phase == GamePhase.dayVoting || phase == GamePhase.dayDiscussion) {
-      await ref.read(gameControllerProvider.notifier).submitDayVote(
-            roomId: widget.gameId,
-            targetUserId: targetUserId,
-          );
-    } else {
-      if (phase == GamePhase.nightDetective && myRole == PlayerRole.detective) {
-        final targetDoc = await ref
-            .read(gameRepositoryProvider)
-            .getRoomPlayersStream(widget.gameId)
-            .first;
-        final targetPlayer =
-            targetDoc.firstWhere((p) => p.userId == targetUserId);
-
-        final targetRole =
-            await ref.read(gameRepositoryProvider).getMyRole(widget.gameId);
-        final isMafia = targetRole?.role == PlayerRole.mafia;
-
-        setState(() {
-          _investigationResult =
-              '${targetPlayer.displayName} investigation submitted.';
-        });
-      }
-
-      await ref.read(gameControllerProvider.notifier).submitPhaseAction(
-            roomId: widget.gameId,
-            targetUserId: targetUserId,
-          );
-    }
-  }
+  Widget _roomAccessMessage(String message, {VoidCallback? onRetry}) =>
+      Scaffold(
+        body: Center(
+          child: Padding(
+            padding: const EdgeInsets.all(24),
+            child: Column(mainAxisSize: MainAxisSize.min, children: [
+              Text(message, textAlign: TextAlign.center),
+              const SizedBox(height: 16),
+              AppButton(
+                text: onRetry == null ? 'Return to Lobby' : 'Try Again',
+                onPressed: onRetry ?? () => context.go('/lobby'),
+              ),
+            ]),
+          ),
+        ),
+      );
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => PopScope(
+        canPop: false,
+        onPopInvokedWithResult: (didPop, _) {
+          if (didPop) return;
+          final uid = ref.read(authRepositoryProvider).currentUser?.uid;
+          final isMember = ref
+                  .read(roomPlayersStreamProvider(widget.gameId))
+                  .valueOrNull
+                  ?.any((player) => player.userId == uid) ==
+              true;
+          if (isMember) {
+            _backFromRoom();
+          } else {
+            context.go('/lobby');
+          }
+        },
+        child: _buildRoom(context),
+      );
+
+  Widget _buildRoom(BuildContext context) {
     ref.listen<AsyncValue<GameRoomEntity?>>(
       activeRoomStreamProvider(widget.gameId),
       (prev, next) {
-        if (next.valueOrNull?.status == GameRoomStatus.lobby &&
-            prev?.valueOrNull?.status != GameRoomStatus.lobby) {
-          ref.read(briefingDismissedProvider(widget.gameId).notifier).state =
-              false;
-        }
-        final previousRoom = prev?.valueOrNull;
-        final nextRoom = next.valueOrNull;
-        if (previousRoom != null && nextRoom != null) {
-          final decision = decisionFromTransition(previousRoom, nextRoom,
-              ref.read(lastVotingSnapshotProvider(widget.gameId)));
-          if (decision != null) {
-            ref.read(voteDecisionProvider(widget.gameId).notifier).state =
-                decision;
-          }
-          if (nextRoom.phase == GamePhase.dayVoting &&
-                  previousRoom.phase != GamePhase.dayVoting ||
-              nextRoom.status == GameRoomStatus.lobby) {
-            ref.read(lastVotingSnapshotProvider(widget.gameId).notifier).state =
-                const {};
-            ref.read(voteDecisionProvider(widget.gameId).notifier).state = null;
-          }
-        }
         final prevPhase = prev?.value?.phase;
         final nextPhase = next.value?.phase;
-        if (nextPhase != null && prevPhase != nextPhase) {
-          setState(() {
-            _selectedActionTargetId = null;
-            _investigationResult = null;
-          });
+        if (_roomSessionStarted &&
+            nextPhase != null &&
+            prevPhase != nextPhase &&
+            nextPhase != GamePhase.nightMafia) {
           _playPhaseNarration(nextPhase, next.value?.winningFaction);
         }
       },
     );
 
-    ref.listen<AsyncValue<Map<String, String>>>(
-        roomVotesStreamProvider(widget.gameId), (_, next) {
-      if (ref
-                  .read(activeRoomStreamProvider(widget.gameId))
-                  .valueOrNull
-                  ?.phase ==
-              GamePhase.dayVoting &&
-          next.valueOrNull?.isNotEmpty == true) {
-        ref.read(lastVotingSnapshotProvider(widget.gameId).notifier).state =
-            Map.of(next.valueOrNull!);
-      }
-    });
-
-    ref.listen<AsyncValue<List<RoomPlayerEntity>>>(
-        roomPlayersStreamProvider(widget.gameId), (previous, next) {
-      final uid = ref.read(authRepositoryProvider).currentUser?.uid;
-      final player =
-          next.valueOrNull?.where((p) => p.userId == uid).firstOrNull;
-      if (player?.isAlive == false) {
-        Future.microtask(() async {
-          if (!mounted) return;
-          final audio = ref.read(liveKitAudioServiceProvider);
-          if (audio.isConnected && !audio.isMuted) {
-            await audio.setMicrophoneEnabled(false);
-          }
-        });
-      }
-    });
-
-    ref.watch(lastVotingSnapshotProvider(widget.gameId));
     final roomAsync = ref.watch(activeRoomStreamProvider(widget.gameId));
     final playersAsync = ref.watch(roomPlayersStreamProvider(widget.gameId));
     final myRoleAsync = ref.watch(myRoleStreamProvider(widget.gameId));
@@ -498,8 +379,6 @@ class _GameScreenState extends ConsumerState<GameScreen> {
     final actionsAsync = ref.watch(roomActionsStreamProvider(widget.gameId));
     final activeSpeakersAsync = ref.watch(activeSpeakersProvider);
     final activeSpeakerIds = activeSpeakersAsync.value ?? {};
-    final votesMap = votesAsync.value ?? {};
-    final actionsMap = actionsAsync.value ?? {};
     final currentUser = ref.watch(authRepositoryProvider).currentUser;
 
     final myRoleObj = myRoleAsync.value;
@@ -512,14 +391,26 @@ class _GameScreenState extends ConsumerState<GameScreen> {
         );
     final isAlive = myPlayer?.isAlive ?? true;
 
-    // Dynamically update chat subscriptions based on myRole and isAlive
-    _updateChatSubscriptions(myRole, isAlive);
-
     final room = roomAsync.valueOrNull;
+    if (roomAsync.asData != null && room == null) {
+      return _roomAccessMessage(RoomAccessError.missing.message);
+    }
+    if (myPlayer?.eliminationType == 'disconnected') {
+      return _roomAccessMessage('You disconnected from this game.');
+    }
+    if (room != null && playersAsync.asData != null && myPlayer == null) {
+      return _roomAccessMessage(players.isEmpty
+          ? RoomAccessError.missing.message
+          : 'Join this room with its code before opening it.');
+    }
+    if (room != null && myPlayer != null) {
+      _updateChatSubscriptions(myRole, isAlive);
+      _syncRoomVoice(room, myPlayer);
+      if (!_roomSessionStarted && room.status != GameRoomStatus.completed) {
+        _roomSessionStarted = true;
+      }
+    }
     final action = ref.watch(gameControllerProvider);
-    final briefingSession = widget.gameId;
-    final briefingDismissed =
-        ref.watch(briefingDismissedProvider(briefingSession));
     if (room?.status == GameRoomStatus.lobby) {
       return RoomLobbyView(
           room: room!,
@@ -531,95 +422,101 @@ class _GameScreenState extends ConsumerState<GameScreen> {
           onCopy: () => _copyCode(room.code),
           onInvite: () => _showInviteFriendsSheet(room),
           onChat: () => _openMultiChannelChatDrawer(myRole, isAlive),
+          onMarkReady: () => ref
+              .read(gameControllerProvider.notifier)
+              .markLobbyReady(widget.gameId),
           onStart: () => ref
               .read(gameControllerProvider.notifier)
               .startGame(widget.gameId),
-          onReady: () => ref
-              .read(gameControllerProvider.notifier)
-              .toggleReadyStatus(widget.gameId),
           onRetry: () =>
               ref.invalidate(roomPlayersStreamProvider(widget.gameId)),
           onPlayerTap: (player) => _showPlayerActionDialog(player, null));
     }
-    final voteDecision = ref.watch(voteDecisionProvider(widget.gameId));
+    // Results own the full page so the winner sits at the top safe inset.
     if (room != null &&
-        (voteDecision != null ||
-            (room.status == GameRoomStatus.inGame &&
-                (room.phase == GamePhase.dayVoting ||
-                    (room.phase == GamePhase.dayDiscussion &&
-                        ref.watch(sunriseDismissedProvider((
-                          roomId: widget.gameId,
-                          phase: room.phase,
-                          deadline: room.phaseEndTime
-                        )))))))) {
+        (room.status == GameRoomStatus.completed ||
+            room.phase == GamePhase.gameOver)) {
+      return GameResultsView(
+        room: room,
+        players: playersAsync,
+        returningToLobby: action.isLoading,
+        lobbyError: action.hasError
+            ? 'Could not reopen this room. Please try again.'
+            : null,
+        onExit: _backFromRoom,
+        onRetry: () => ref.invalidate(roomPlayersStreamProvider(widget.gameId)),
+      );
+    }
+
+    final now = ref.watch(gameClockProvider).valueOrNull ?? DateTime.now();
+    final briefingSeconds = room?.phase == GamePhase.nightMafia
+        ? GamePhaseTiming.secondsUntil(
+            room?.phaseEndTime?.subtract(GamePhaseTiming.nightAction), now)
+        : 0;
+    final decision = room?.voteElimination;
+    if (decision != null && briefingSeconds > 0) {
+      // The server deadline holds the full night action window until this ends.
+      return Stack(
+        fit: StackFit.expand,
+        children: [
+          const MafiaPage(child: SizedBox.shrink()),
+          const ModalBarrier(color: Colors.black38, dismissible: false),
+          EliminationDecisionDialog(
+            decision: decision,
+            players: playersAsync.valueOrNull ?? const [],
+          ),
+        ],
+      );
+    }
+    final sunriseSeconds = GamePhaseTiming.secondsUntil(
+        room?.sunriseEndTime ??
+            GamePhaseTiming.legacySunriseEnd(room?.phaseEndTime),
+        now);
+    final showSunrise = room?.phase == GamePhase.dayDiscussion &&
+        (room!.isSunrisePending || sunriseSeconds > 0);
+    if (room?.status == GameRoomStatus.inGame &&
+        (room?.phase == GamePhase.dayVoting ||
+            (room?.phase == GamePhase.dayDiscussion && !showSunrise))) {
       return DayGameView(
-          room: room,
+          room: room!,
           players: playersAsync,
           votes: votesAsync,
           currentUid: currentUser?.uid,
           speakers: activeSpeakerIds,
-          seconds: room.phaseEndTime
-                  ?.difference(DateTime.now())
-                  .inSeconds
-                  .clamp(0, 86400) ??
-              0,
-          decision: voteDecision,
+          seconds: GamePhaseTiming.secondsUntil(room.phaseEndTime, now),
           actionFailed: action.hasError,
-          onDismissDecision: () => ref
-              .read(voteDecisionProvider(widget.gameId).notifier)
-              .state = null,
           onLeave: _leaveRoom,
           onChat: () => _openMultiChannelChatDrawer(myRole, isAlive),
           unreadCount: _unreadChatCount,
           onRetryPlayers: () =>
               ref.invalidate(roomPlayersStreamProvider(widget.gameId)),
-          onPlayerTap: (player) => _showPlayerActionDialog(player, null),
-          onAdvance: room.hostId == currentUser?.uid &&
-                  !action.isLoading &&
-                  voteDecision == null
+          onAdvance: room.hostId == currentUser?.uid && !action.isLoading
               ? () => ref
                   .read(gameControllerProvider.notifier)
                   .advanceGamePhase(widget.gameId)
               : null);
     }
 
-    // Presentation only: starting the game still enters the existing night phase.
-    // Dismissal lasts for this visit; returning to the lobby resets it.
     if (room?.status == GameRoomStatus.inGame &&
         room?.phase == GamePhase.nightMafia &&
-        !briefingDismissed) {
+        briefingSeconds > 0) {
       return RoomBriefingView(
           room: room!,
           players: playersAsync,
           currentUid: currentUser?.uid,
           speakers: activeSpeakerIds,
-          seconds: room.phaseEndTime
-                  ?.difference(DateTime.now())
-                  .inSeconds
-                  .clamp(0, 86400) ??
-              0,
+          seconds: briefingSeconds,
           unreadCount: _unreadChatCount,
           onLeave: _leaveRoom,
           onChat: () => _openMultiChannelChatDrawer(myRole, isAlive),
-          onContinue: () => ref
-              .read(briefingDismissedProvider(briefingSession).notifier)
-              .state = true,
           onRetry: () =>
               ref.invalidate(roomPlayersStreamProvider(widget.gameId)));
     }
 
-    final phaseSession = (
-      roomId: widget.gameId,
-      phase: room?.phase ?? GamePhase.lobby,
-      deadline: room?.phaseEndTime
-    );
-    final sunriseDismissed = ref.watch(sunriseDismissedProvider(phaseSession));
     final isNight = room?.phase == GamePhase.nightMafia ||
         room?.phase == GamePhase.nightDoctor ||
         room?.phase == GamePhase.nightDetective;
-    if (room?.status == GameRoomStatus.inGame &&
-        (isNight ||
-            (room?.phase == GamePhase.dayDiscussion && !sunriseDismissed))) {
+    if (room?.status == GameRoomStatus.inGame && (isNight || showSunrise)) {
       return NightGameView(
           room: room!,
           players: playersAsync,
@@ -627,20 +524,19 @@ class _GameScreenState extends ConsumerState<GameScreen> {
           actions: actionsAsync,
           currentUid: currentUser?.uid,
           speakers: activeSpeakerIds,
-          seconds: room.phaseEndTime
-                  ?.difference(DateTime.now())
-                  .inSeconds
-                  .clamp(0, 86400) ??
-              0,
+          seconds: showSunrise
+              ? (room.phaseEndTime == null
+                  ? GamePhaseTiming.sunriseBriefing.inSeconds
+                  : sunriseSeconds)
+              : GamePhaseTiming.secondsUntil(room.phaseEndTime, now),
           unreadCount: _unreadChatCount,
           onLeave: _leaveRoom,
           onChat: () => _openMultiChannelChatDrawer(myRole, isAlive),
           onRetryPlayers: () =>
               ref.invalidate(roomPlayersStreamProvider(widget.gameId)),
-          onContinue: () => ref
-              .read(sunriseDismissedProvider(phaseSession).notifier)
-              .state = true,
-          onAdvance: room.hostId == currentUser?.uid && !action.isLoading
+          onAdvance: !showSunrise &&
+                  room.hostId == currentUser?.uid &&
+                  !action.isLoading
               ? () => ref
                   .read(gameControllerProvider.notifier)
                   .advanceGamePhase(widget.gameId)
@@ -652,16 +548,15 @@ class _GameScreenState extends ConsumerState<GameScreen> {
         title: Text('MAFIA GAME',
             style: GoogleFonts.cinzel(fontWeight: FontWeight.bold)),
         leading: IconButton(
-          icon: const Icon(Icons.arrow_back),
-          onPressed: _leaveRoom,
+          icon: const AppIcon(AppGlyph.back),
+          onPressed: _backFromRoom,
         ),
         actions: [
           Stack(
             alignment: Alignment.center,
             children: [
               IconButton(
-                icon: const Icon(Icons.chat_bubble_outline,
-                    color: Color(0xFFFF1E56)),
+                icon: const AppIcon(AppGlyph.chat, color: Color(0xFFFF1E56)),
                 onPressed: () {
                   _openMultiChannelChatDrawer(myRole, isAlive);
                 },
@@ -698,562 +593,13 @@ class _GameScreenState extends ConsumerState<GameScreen> {
             );
           }
 
-          if (room.status == GameRoomStatus.completed ||
-              room.phase == GamePhase.gameOver) {
-            return _buildGameOverView(context, room, playersAsync);
-          }
-
-          return playersAsync.when(
-            data: (players) {
-              final myPlayer = players.cast<RoomPlayerEntity?>().firstWhere(
-                    (p) => p?.userId == currentUser?.uid,
-                    orElse: () => null,
-                  );
-              final isAlive = myPlayer?.isAlive ?? false;
-
-              if (!isAlive) {
-                Future.microtask(() async {
-                  try {
-                    final audioService = ref.read(liveKitAudioServiceProvider);
-                    if (audioService.isConnected) {
-                      await audioService.setMicrophoneEnabled(false);
-                    }
-                  } catch (_) {}
-                });
-              }
-
-              final canSelect = _canSelectTarget(myRole, room.phase, isAlive);
-
-              final activeSpeakerNames = players
-                  .where((p) => activeSpeakerIds.contains(p.userId))
-                  .map((p) => p.displayName)
-                  .join(', ');
-
-              final sortedPlayers = List<RoomPlayerEntity>.from(players)
-                ..sort((a, b) {
-                  if (a.isAlive == b.isAlive) return 0;
-                  return a.isAlive ? -1 : 1;
-                });
-
-              return Stack(
-                children: [
-                  Padding(
-                    padding: const EdgeInsets.only(
-                        left: 16, right: 16, top: 12, bottom: 80),
-                    child: Column(
-                      children: [
-                        const ModeratorNarrationBanner(),
-
-                        // 3 NIGHT FACTS BANNER (DISPLAYED UPON SUNRISE / DAY PHASES)
-                        if (room.phase == GamePhase.dayDiscussion ||
-                            room.phase == GamePhase.dayVoting) ...[
-                          _buildNightFactsBanner(players, room),
-                          const SizedBox(height: 8),
-                        ],
-
-                        if (activeSpeakerNames.isNotEmpty) ...[
-                          Container(
-                            padding: const EdgeInsets.symmetric(
-                                horizontal: 12, vertical: 6),
-                            decoration: BoxDecoration(
-                              color: Colors.green.withOpacity(0.2),
-                              borderRadius: BorderRadius.circular(8),
-                              border: Border.all(color: Colors.greenAccent),
-                            ),
-                            child: Row(
-                              mainAxisAlignment: MainAxisAlignment.center,
-                              children: [
-                                const Icon(Icons.volume_up,
-                                    color: Colors.greenAccent, size: 16),
-                                const SizedBox(width: 8),
-                                Expanded(
-                                  child: Text(
-                                    '🔊 $activeSpeakerNames is speaking...',
-                                    style: GoogleFonts.inter(
-                                      color: Colors.greenAccent,
-                                      fontWeight: FontWeight.bold,
-                                      fontSize: 12,
-                                    ),
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                          const SizedBox(height: 8),
-                        ],
-
-                        // SECRET ROLE CARD
-                        GestureDetector(
-                          onTap: () =>
-                              setState(() => _revealRole = !_revealRole),
-                          child: Container(
-                            padding: const EdgeInsets.all(10),
-                            decoration: BoxDecoration(
-                              color: const Color(0xFF1F2833),
-                              borderRadius: BorderRadius.circular(12),
-                              border: Border.all(
-                                color: _getRoleColor(myRole).withOpacity(0.6),
-                              ),
-                            ),
-                            child: Row(
-                              children: [
-                                Icon(
-                                  _revealRole
-                                      ? Icons.visibility
-                                      : Icons.visibility_off,
-                                  color: _getRoleColor(myRole),
-                                ),
-                                const SizedBox(width: 12),
-                                Expanded(
-                                  child: Column(
-                                    crossAxisAlignment:
-                                        CrossAxisAlignment.start,
-                                    children: [
-                                      Text(
-                                        'YOUR SECRET ROLE (Tap to ${_revealRole ? "Hide" : "Reveal"})',
-                                        style: GoogleFonts.inter(
-                                            fontSize: 9,
-                                            color: Colors.white54,
-                                            fontWeight: FontWeight.bold),
-                                      ),
-                                      Text(
-                                        _revealRole
-                                            ? '${myRole?.title ?? "CIVILIAN"} (${myRole?.faction ?? "TOWN"})'
-                                            : '•••••••••••••••••',
-                                        style: GoogleFonts.cinzel(
-                                          fontSize: 16,
-                                          fontWeight: FontWeight.bold,
-                                          color: _revealRole
-                                              ? _getRoleColor(myRole)
-                                              : Colors.white70,
-                                        ),
-                                      ),
-                                    ],
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                        ),
-                        const SizedBox(height: 10),
-
-                        // PHASE STATUS & COUNTDOWN BANNER
-                        Container(
-                          padding: const EdgeInsets.symmetric(
-                              horizontal: 16, vertical: 8),
-                          decoration: BoxDecoration(
-                            color: const Color(0xFF0B0C10),
-                            borderRadius: BorderRadius.circular(12),
-                            border: Border.all(color: const Color(0xFFFF1E56)),
-                          ),
-                          child: Row(
-                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                            children: [
-                              Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Text(
-                                    'CURRENT PHASE',
-                                    style: GoogleFonts.inter(
-                                        fontSize: 9,
-                                        color: Colors.white54,
-                                        letterSpacing: 1),
-                                  ),
-                                  Text(
-                                    _getPhaseTitle(room.phase),
-                                    style: GoogleFonts.cinzel(
-                                      fontSize: 14,
-                                      fontWeight: FontWeight.bold,
-                                      color: const Color(0xFFFF1E56),
-                                    ),
-                                  ),
-                                ],
-                              ),
-                              Container(
-                                padding: const EdgeInsets.symmetric(
-                                    horizontal: 10, vertical: 4),
-                                decoration: BoxDecoration(
-                                  color:
-                                      const Color(0xFFFF1E56).withOpacity(0.2),
-                                  borderRadius: BorderRadius.circular(8),
-                                ),
-                                child: Text(
-                                  '${_remainingSeconds}s',
-                                  style: GoogleFonts.cinzel(
-                                    fontSize: 16,
-                                    fontWeight: FontWeight.bold,
-                                    color: Colors.white,
-                                  ),
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                        const SizedBox(height: 10),
-
-                        // GOOGLE MEET STYLE GRID
-                        Expanded(
-                          child: GridView.builder(
-                            gridDelegate:
-                                const SliverGridDelegateWithFixedCrossAxisCount(
-                              crossAxisCount: 3,
-                              childAspectRatio: 0.85,
-                              crossAxisSpacing: 10,
-                              mainAxisSpacing: 10,
-                            ),
-                            itemCount: sortedPlayers.length,
-                            itemBuilder: (context, idx) {
-                              final p = sortedPlayers[idx];
-                              final isSpeaking =
-                                  activeSpeakerIds.contains(p.userId);
-                              final isTargetable = canSelect &&
-                                  p.isAlive &&
-                                  (room.phase == GamePhase.nightDoctor ||
-                                      p.userId != currentUser?.uid);
-
-                              // Find voters for player p
-                              final voterNames = votesMap.entries
-                                  .where((e) => e.value == p.userId)
-                                  .map((e) {
-                                final voter = players.firstWhere(
-                                  (pl) => pl.userId == e.key,
-                                  orElse: () => RoomPlayerModel(
-                                    userId: e.key,
-                                    displayName: 'Agent',
-                                    avatarUrl: '',
-                                    slotIndex: 0,
-                                    joinedAt: DateTime.now(),
-                                  ),
-                                );
-                                return voter.displayName;
-                              }).toList();
-
-                              // Find mafia targeters for player p if I am mafia during nightMafia
-                              List<String> mafiaNames = [];
-                              if (myRole == PlayerRole.mafia &&
-                                  room.phase == GamePhase.nightMafia) {
-                                actionsMap.forEach((key, target) {
-                                  if (key.startsWith('nightMafia') &&
-                                      target == p.userId) {
-                                    final actorUid =
-                                        key.replaceFirst('nightMafia_', '');
-                                    final mafiaPlayer = players.firstWhere(
-                                      (pl) => pl.userId == actorUid,
-                                      orElse: () => RoomPlayerModel(
-                                        userId: actorUid,
-                                        displayName: 'Mafia',
-                                        avatarUrl: '',
-                                        slotIndex: 0,
-                                        joinedAt: DateTime.now(),
-                                      ),
-                                    );
-                                    mafiaNames.add(mafiaPlayer.displayName);
-                                  }
-                                });
-                              }
-
-                              return GoogleMeetPlayerCard(
-                                player: p,
-                                isSpeaking: isSpeaking,
-                                isSelected: _selectedActionTargetId == p.userId,
-                                voterNames: voterNames,
-                                mafiaTargeterNames: mafiaNames,
-                                onTap: () {
-                                  if (isTargetable) {
-                                    _handleTargetAction(
-                                        p.userId, myRole, room.phase);
-                                  } else {
-                                    _showPlayerActionDialog(p, null);
-                                  }
-                                },
-                              );
-                            },
-                          ),
-                        ),
-
-                        if (room.phase == GamePhase.dayDiscussion &&
-                            isAlive) ...[
-                          const SizedBox(height: 6),
-                          SizedBox(
-                            width: double.infinity,
-                            child: ElevatedButton.icon(
-                              onPressed: () => ref
-                                  .read(gameControllerProvider.notifier)
-                                  .toggleReadyToVote(widget.gameId),
-                              style: ElevatedButton.styleFrom(
-                                backgroundColor: room.readyToVoteUserIds
-                                        .contains(currentUser?.uid)
-                                    ? Colors.green
-                                    : const Color(0xFF1F2833),
-                                foregroundColor: Colors.white,
-                              ),
-                              icon: const Icon(Icons.how_to_vote),
-                              label: Text(
-                                'LET\'S VOTE (${room.readyToVoteUserIds.length}/${room.alivePlayerIds.length})',
-                              ),
-                            ),
-                          ),
-                        ],
-
-                        if (room.hostId == currentUser?.uid) ...[
-                          const SizedBox(height: 6),
-                          SizedBox(
-                            width: double.infinity,
-                            child: OutlinedButton.icon(
-                              onPressed: () => ref
-                                  .read(gameControllerProvider.notifier)
-                                  .advanceGamePhase(widget.gameId),
-                              style: OutlinedButton.styleFrom(
-                                foregroundColor: const Color(0xFFFF1E56),
-                                side:
-                                    const BorderSide(color: Color(0xFFFF1E56)),
-                              ),
-                              icon: const Icon(Icons.fast_forward),
-                              label: const Text('ADVANCE PHASE (HOST)'),
-                            ),
-                          ),
-                        ],
-                      ],
-                    ),
-                  ),
-                  Positioned(
-                    bottom: 16,
-                    left: 0,
-                    right: 0,
-                    child: Center(
-                      child: FloatingAudioControls(
-                        onDisconnect: _leaveRoom,
-                      ),
-                    ),
-                  ),
-                ],
-              );
-            },
-            loading: () => const Center(
-                child: CircularProgressIndicator(color: Color(0xFFFF1E56))),
-            error: (err, _) => Center(
-                child: Text('Error loading players: $err',
-                    style: const TextStyle(color: Colors.redAccent))),
-          );
+          return const Center(child: CircularProgressIndicator());
         },
-        loading: () => const Center(
-            child: CircularProgressIndicator(color: Color(0xFFFF1E56))),
-        error: (err, _) => Center(
-            child: Text('Error loading room: $err',
-                style: const TextStyle(color: Colors.redAccent))),
+        loading: () => const Center(child: CircularProgressIndicator()),
+        error: (err, stack) => Center(
+          child: Text('Error: $err', style: const TextStyle(color: Colors.red)),
+        ),
       ),
     );
-  }
-
-  Widget _buildNightFactsBanner(
-      List<RoomPlayerEntity> players, GameRoomEntity room) {
-    final facts = room.nightFacts;
-    final summary =
-        facts?['summary'] ?? 'Sun rises over the city. No incident reported.';
-
-    String displaySummary = summary;
-    for (final p in players) {
-      displaySummary = displaySummary.replaceAll(p.userId, p.displayName);
-    }
-
-    return Container(
-      padding: const EdgeInsets.all(14),
-      decoration: BoxDecoration(
-        color: const Color(0xFF1F2833),
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: Colors.amberAccent.withOpacity(0.5)),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              const Icon(Icons.wb_sunny, color: Colors.amberAccent, size: 18),
-              const SizedBox(width: 8),
-              Text(
-                'SUNRISE NIGHT BRIEFING',
-                style: GoogleFonts.cinzel(
-                  color: Colors.amberAccent,
-                  fontWeight: FontWeight.bold,
-                  fontSize: 13,
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 8),
-          Text(
-            displaySummary,
-            style:
-                const TextStyle(color: Colors.white, fontSize: 13, height: 1.3),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Color _getRoleColor(PlayerRole? role) {
-    switch (role) {
-      case PlayerRole.mafia:
-        return const Color(0xFFFF1E56);
-      case PlayerRole.doctor:
-        return Colors.greenAccent;
-      case PlayerRole.detective:
-        return Colors.amberAccent;
-      case PlayerRole.civilian:
-      default:
-        return Colors.lightBlueAccent;
-    }
-  }
-
-  String _getPhaseTitle(GamePhase phase) {
-    switch (phase) {
-      case GamePhase.nightMafia:
-        return 'NIGHT: MAFIA HUNT';
-      case GamePhase.nightDoctor:
-        return 'NIGHT: DOCTOR SAVE';
-      case GamePhase.nightDetective:
-        return 'NIGHT: DETECTIVE CHECK';
-      case GamePhase.dayDiscussion:
-        return 'DAY: DISCUSSION';
-      case GamePhase.dayVoting:
-        return 'DAY: VOTING ELIMINATION';
-      case GamePhase.gameOver:
-        return 'GAME OVER';
-      case GamePhase.lobby:
-      default:
-        return 'LOBBY';
-    }
-  }
-
-  Widget _buildGameOverView(BuildContext context, GameRoomEntity room,
-      AsyncValue<List<RoomPlayerEntity>> playersAsync) {
-    final winner = room.winningFaction ?? 'TOWN';
-
-    return playersAsync.when(
-      data: (players) {
-        return Padding(
-          padding: const EdgeInsets.all(16.0),
-          child: Column(
-            children: [
-              Icon(
-                winner == 'MAFIA' ? Icons.security : Icons.stars,
-                size: 60,
-                color: winner == 'MAFIA'
-                    ? const Color(0xFFFF1E56)
-                    : Colors.amberAccent,
-              ),
-              const SizedBox(height: 8),
-              Text(
-                '$winner VICTORY!',
-                style: GoogleFonts.cinzel(
-                  fontSize: 26,
-                  fontWeight: FontWeight.bold,
-                  color: winner == 'MAFIA'
-                      ? const Color(0xFFFF1E56)
-                      : Colors.amberAccent,
-                ),
-              ),
-              const SizedBox(height: 4),
-              Text(
-                winner == 'MAFIA'
-                    ? 'The Shadows took control of the city.'
-                    : 'Law and order restored in the city.',
-                style: GoogleFonts.inter(color: Colors.white70, fontSize: 12),
-                textAlign: TextAlign.center,
-              ),
-              const SizedBox(height: 16),
-
-              Text('SECRET ROLES REVEALED',
-                  style: GoogleFonts.cinzel(
-                      fontSize: 14,
-                      fontWeight: FontWeight.bold,
-                      color: Colors.white70)),
-              const SizedBox(height: 8),
-
-              // REVEALED ROLES GRID
-              Expanded(
-                child: FutureBuilder<Map<String, PlayerRole>>(
-                  future: _fetchAllPlayerRoles(room.roomId, players),
-                  builder: (context, snapshot) {
-                    final roleMap = snapshot.data ?? {};
-
-                    return GridView.builder(
-                      gridDelegate:
-                          const SliverGridDelegateWithFixedCrossAxisCount(
-                        crossAxisCount: 3,
-                        childAspectRatio: 0.85,
-                        crossAxisSpacing: 10,
-                        mainAxisSpacing: 10,
-                      ),
-                      itemCount: players.length,
-                      itemBuilder: (context, idx) {
-                        final p = players[idx];
-                        final role = roleMap[p.userId];
-                        return GestureDetector(
-                          onTap: () => _showPlayerActionDialog(p, role),
-                          child: GoogleMeetPlayerCard(
-                            player: p,
-                            revealedRole: role,
-                          ),
-                        );
-                      },
-                    );
-                  },
-                ),
-              ),
-              const SizedBox(height: 12),
-
-              Row(
-                children: [
-                  Expanded(
-                    child: ElevatedButton.icon(
-                      onPressed: () => ref
-                          .read(gameControllerProvider.notifier)
-                          .resetRoomToLobby(widget.gameId),
-                      style: ElevatedButton.styleFrom(
-                        backgroundColor: const Color(0xFFFF1E56),
-                        padding: const EdgeInsets.symmetric(vertical: 14),
-                      ),
-                      icon: const Icon(Icons.replay),
-                      label: const Text('REMATCH'),
-                    ),
-                  ),
-                  const SizedBox(width: 12),
-                  Expanded(
-                    child: OutlinedButton(
-                      onPressed: () => context.go('/lobby'),
-                      style: OutlinedButton.styleFrom(
-                        foregroundColor: Colors.white,
-                        side: const BorderSide(color: Colors.white38),
-                        padding: const EdgeInsets.symmetric(vertical: 14),
-                      ),
-                      child: const Text('LOBBY'),
-                    ),
-                  ),
-                ],
-              ),
-            ],
-          ),
-        );
-      },
-      loading: () => const Center(
-          child: CircularProgressIndicator(color: Color(0xFFFF1E56))),
-      error: (err, _) => Center(
-          child: Text('Error loading results: $err',
-              style: const TextStyle(color: Colors.redAccent))),
-    );
-  }
-
-  Future<Map<String, PlayerRole>> _fetchAllPlayerRoles(
-      String roomId, List<RoomPlayerEntity> players) async {
-    try {
-      final gameRepo = ref.read(gameRepositoryProvider);
-      return await gameRepo.getAllRoomRoles(roomId);
-    } catch (e) {
-      debugPrint('Error fetching all room roles: $e');
-      return {};
-    }
   }
 }

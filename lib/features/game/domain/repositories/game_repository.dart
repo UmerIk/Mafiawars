@@ -3,9 +3,10 @@ import '../entities/game_room_entity.dart';
 
 abstract class GameRepository {
   Future<GameRoomEntity> createRoom({int maxPlayers = 12});
-  Future<GameRoomEntity> joinRoomByCode(String code);
+  Future<GameRoomEntity> joinRoomByCode(String code, {String? expectedRoomId, String? confirmedDepartureRoomId});
   Future<void> leaveRoom(String roomId);
-  Future<void> toggleReadyStatus(String roomId);
+  Future<void> leaveActiveRoom();
+  Future<void> markLobbyReady(String roomId);
   Future<void> startGame(String roomId);
   Stream<GameRoomEntity?> getRoomStream(String roomId);
   Stream<List<RoomPlayerEntity>> getRoomPlayersStream(String roomId);

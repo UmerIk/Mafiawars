@@ -9,25 +9,34 @@ class GamePhaseHeader extends StatelessWidget {
       required this.subtitle,
       required this.seconds,
       required this.gradient,
-      required this.icon,
       this.onAdvance,
+      this.portrait,
+      this.showTimer = true,
       this.clockFormat = false});
   final String title, subtitle;
-  final bool clockFormat;
+  final bool clockFormat, showTimer;
+  final String? portrait;
   final int seconds;
   final Gradient gradient;
-  final IconData icon;
   final VoidCallback? onAdvance;
   @override
   Widget build(BuildContext context) {
     final clock = seconds >= 60 || clockFormat
         ? '${(seconds ~/ 60).toString().padLeft(2, '0')}:${(seconds % 60).toString().padLeft(2, '0')}'
         : '${seconds}s';
-    final timer = Column(mainAxisSize: MainAxisSize.min, children: [
-      Text('Next phase in',
-          style: AppTypography.uiCaption.copyWith(fontSize: 10)),
-      Text(clock,
-          style: AppTypography.uiTitle.copyWith(fontSize: 28, height: 1.2))
+    final timer = Row(mainAxisSize: MainAxisSize.min, children: [
+      if (portrait != null)
+        Image.asset(portrait!,
+            width: 40,
+            height: 52,
+            fit: BoxFit.contain,
+            excludeFromSemantics: true),
+      Column(mainAxisSize: MainAxisSize.min, children: [
+        Text('Next phase in',
+            style: AppTypography.uiCaption.copyWith(fontSize: 10)),
+        Text(clock,
+            style: AppTypography.uiTitle.copyWith(fontSize: 28, height: 1.2))
+      ]),
     ]);
     final menu = onAdvance == null
         ? const SizedBox.shrink()
@@ -36,7 +45,7 @@ class GamePhaseHeader extends StatelessWidget {
             padding: EdgeInsets.zero,
             constraints: const BoxConstraints(),
             iconSize: 18,
-            icon: const Icon(Icons.more_vert, color: AppColors.figmaWhite),
+            icon: const AppIcon(AppGlyph.settings, color: AppColors.figmaWhite),
             onSelected: (_) => onAdvance!(),
             itemBuilder: (_) => [
                   const PopupMenuItem(
@@ -63,24 +72,18 @@ class GamePhaseHeader extends StatelessWidget {
               Row(children: [
                 Expanded(child: caption),
                 const SizedBox(width: 12),
-                timer,
+                if (showTimer) timer,
                 menu
               ])
             ]);
           }
           return Row(children: [
-            Icon(icon,
-                color: icon == Icons.wb_sunny_rounded
-                    ? AppColors.figmaYellow
-                    : AppColors.figmaWhite,
-                size: 30),
-            const SizedBox(width: 12),
             Expanded(
                 child: Column(
                     mainAxisSize: MainAxisSize.min,
                     children: [heading, caption])),
             const SizedBox(width: 10),
-            timer,
+            if (showTimer) timer,
             menu
           ]);
         }));

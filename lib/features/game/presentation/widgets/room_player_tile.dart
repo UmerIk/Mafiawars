@@ -33,19 +33,12 @@ class RoomPlayerTile extends StatelessWidget {
                       .copyWith(color: AppColors.figmaCyan)))
           : LayoutBuilder(builder: (context, size) {
               final avatarSize = math.min(size.maxWidth * .74, 88.0);
-              final status = inGame
-                  ? !player!.isAlive
-                      ? player!.eliminationType == 'eliminated'
-                          ? 'ELIMINATED'
-                          : 'KILLED'
-                      : speaking
-                          ? 'Speaking…'
-                          : player!.isAlive
-                              ? ''
-                              : 'Eliminated'
-                  : player!.isReady
-                      ? 'Ready'
-                      : 'Not Ready';
+              final ready = player!.isHost || player!.isReady;
+              final status = !inGame ? (ready ? 'Ready' : 'Not Ready') : switch (player!.eliminationType) {
+                'disconnected' => 'Disconnected',
+                'eliminated' => player!.isAlive ? '' : 'ELIMINATED',
+                _ => !player!.isAlive ? 'KILLED' : speaking ? 'Speaking…' : '',
+              };
               return Padding(
                   padding: const EdgeInsets.all(8),
                   child: Column(
@@ -62,7 +55,7 @@ class RoomPlayerTile extends StatelessWidget {
                                     child: const CircleAvatar(
                                         radius: 11,
                                         backgroundColor: AppColors.figmaWhite,
-                                        child: Icon(Icons.star,
+                                        child: AppIcon(AppGlyph.star,
                                             color: AppColors.figmaPink,
                                             size: 16))))
                         ]),
@@ -79,9 +72,11 @@ class RoomPlayerTile extends StatelessWidget {
                                 height: 1.2,
                                 color: !player!.isAlive
                                     ? AppColors.neonCrimson
-                                    : speaking || player!.isReady
+                                    : speaking || (!inGame && ready)
                                         ? AppColors.figmaYellow
-                                        : AppColors.figmaCyan))
+                                        : (!inGame && isMe)
+                                            ? AppColors.figmaTextFieldBg
+                                            : AppColors.figmaCyan))
                       ]));
             }));
 }

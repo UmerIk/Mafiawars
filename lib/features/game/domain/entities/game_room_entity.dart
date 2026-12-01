@@ -17,6 +17,9 @@ enum PlayerRole {
   civilian,
   snitch;
 
+  static PlayerRole fromStoredName(Object? name) =>
+      values.firstWhere((role) => role.name == name, orElse: () => civilian);
+
   String get faction {
     switch (this) {
       case PlayerRole.mafia:
@@ -45,15 +48,49 @@ enum PlayerRole {
   }
 }
 
+/// Profile captured when the Mafia roles are assigned for the round.
+class MafiaTeammate {
+  final String userId;
+  final String displayName;
+  final String avatarUrl;
+
+  const MafiaTeammate({
+    required this.userId,
+    required this.displayName,
+    required this.avatarUrl,
+  });
+
+  Map<String, String> toJson() => {
+        'userId': userId,
+        'displayName': displayName,
+        'avatarUrl': avatarUrl,
+      };
+
+  factory MafiaTeammate.fromJson(Object? value) {
+    if (value
+        case {
+          'userId': final String userId,
+          'displayName': final String displayName,
+          'avatarUrl': final String avatarUrl,
+        }) {
+      return MafiaTeammate(
+          userId: userId, displayName: displayName, avatarUrl: avatarUrl);
+    }
+    throw const FormatException('Invalid Mafia teammate profile.');
+  }
+}
+
 class PlayerRoleEntity {
   final String userId;
   final PlayerRole role;
   final String faction;
+  final List<MafiaTeammate> mafiaTeammates;
 
   const PlayerRoleEntity({
     required this.userId,
     required this.role,
     required this.faction,
+    this.mafiaTeammates = const [],
   });
 
   Map<String, dynamic> toJson() {
@@ -61,17 +98,29 @@ class PlayerRoleEntity {
       'userId': userId,
       'role': role.name,
       'faction': faction,
+      if ((role == PlayerRole.snitch || role == PlayerRole.mafia) &&
+          mafiaTeammates.isNotEmpty)
+        'mafiaTeammates':
+            mafiaTeammates.map((agent) => agent.toJson()).toList(),
     };
   }
 
   factory PlayerRoleEntity.fromJson(Map<String, dynamic> json) {
+    final role = PlayerRole.fromStoredName(json['role']);
+    // Older private role documents do not have a teammate snapshot.
+    final roster = role == PlayerRole.snitch || role == PlayerRole.mafia
+        ? json['mafiaTeammates']
+        : null;
+    if (roster != null && roster is! List) {
+      throw const FormatException('Invalid Mafia teammate list.');
+    }
     return PlayerRoleEntity(
       userId: json['userId'] ?? '',
-      role: PlayerRole.values.firstWhere(
-        (e) => e.name == json['role'],
-        orElse: () => PlayerRole.civilian,
-      ),
+      role: role,
       faction: json['faction'] ?? 'TOWN',
+      mafiaTeammates: roster is List
+          ? List.unmodifiable(roster.map(MafiaTeammate.fromJson))
+          : const [],
     );
   }
 }
@@ -122,7 +171,7 @@ class RoomPlayerEntity {
   final bool isHost;
   final bool isReady;
   final bool isAlive;
-  final String eliminationType; // 'killed' or 'eliminated'
+  final String eliminationType; // 'killed', 'eliminated', or 'disconnected'
   final DateTime joinedAt;
 
   const RoomPlayerEntity({
@@ -136,6 +185,11 @@ class RoomPlayerEntity {
     this.eliminationType = 'killed',
     required this.joinedAt,
   });
+
+  /// A departed agent has no voice access. Only match eliminations use Ghost.
+  bool get canSpeakInGhostVoice =>
+      !isAlive &&
+      (eliminationType == 'killed' || eliminationType == 'eliminated');
 
   RoomPlayerEntity copyWith({
     String? displayName,
@@ -190,18 +244,50 @@ class RoomPlayerEntity {
   }
 }
 
+/// Public vote outcome captured before the ballot documents are cleared.
+class VoteElimination {
+  const VoteElimination({required this.playerId, required this.voterIds});
+
+  final String playerId;
+  final List<String> voterIds;
+
+  Map<String, dynamic> toJson() => {'playerId': playerId, 'voterIds': voterIds};
+
+  static VoteElimination? fromJson(Object? value) {
+    if (value
+        case {'playerId': final String id, 'voterIds': final List voters}) {
+      if (id.isNotEmpty &&
+          voters.isNotEmpty &&
+          voters.every((v) => v is String)) {
+        return VoteElimination(
+            playerId: id, voterIds: List.unmodifiable(voters));
+      }
+    }
+    return null;
+  }
+}
+
 class GameRoomEntity {
+  static const minimumPlayers = 5;
+
+  bool allGuestsReady(Iterable<RoomPlayerEntity> players) =>
+      players.every((player) => player.userId == hostId || player.isReady);
+
   final String roomId;
   final String code;
   final String hostId;
   final GameRoomStatus status;
   final GamePhase phase;
   final DateTime? phaseEndTime;
+  final DateTime? sunriseEndTime;
+  final VoteElimination? voteElimination;
   final String? winningFaction;
   final List<String> alivePlayerIds;
   final List<String> eliminatedPlayerIds;
   final List<String> readyToVoteUserIds;
   final Map<String, String>? nightFacts;
+  final Map<String, String> revealedRoles;
+  final Map<String, int> roleCounts;
   final int maxPlayers;
   final int playerCount;
   final DateTime createdAt;
@@ -213,8 +299,12 @@ class GameRoomEntity {
     this.status = GameRoomStatus.lobby,
     this.phase = GamePhase.lobby,
     this.phaseEndTime,
+    this.sunriseEndTime,
+    this.voteElimination,
     this.winningFaction,
     this.nightFacts,
+    this.revealedRoles = const {},
+    this.roleCounts = const {},
     this.alivePlayerIds = const [],
     this.eliminatedPlayerIds = const [],
     this.readyToVoteUserIds = const [],
@@ -223,11 +313,23 @@ class GameRoomEntity {
     required this.createdAt,
   });
 
+  /// A pending Sunrise owns the phase timer until the host opens discussion.
+  /// Rooms created before timed Sunrise can still have no deadline.
+  bool get isSunrisePending =>
+      phase == GamePhase.dayDiscussion &&
+      (phaseEndTime == null || phaseEndTime == sunriseEndTime);
+
+  PlayerRole? revealedRoleFor(String userId) {
+    final roleName = revealedRoles[userId];
+    return PlayerRole.values.where((role) => role.name == roleName).firstOrNull;
+  }
+
   GameRoomEntity copyWith({
     String? hostId,
     GameRoomStatus? status,
     GamePhase? phase,
     DateTime? phaseEndTime,
+    DateTime? sunriseEndTime,
     String? winningFaction,
     Map<String, String>? nightFacts,
     List<String>? alivePlayerIds,
@@ -243,8 +345,12 @@ class GameRoomEntity {
       status: status ?? this.status,
       phase: phase ?? this.phase,
       phaseEndTime: phaseEndTime ?? this.phaseEndTime,
+      sunriseEndTime: sunriseEndTime ?? this.sunriseEndTime,
+      voteElimination: voteElimination,
       winningFaction: winningFaction ?? this.winningFaction,
       nightFacts: nightFacts ?? this.nightFacts,
+      revealedRoles: revealedRoles,
+      roleCounts: roleCounts,
       alivePlayerIds: alivePlayerIds ?? this.alivePlayerIds,
       eliminatedPlayerIds: eliminatedPlayerIds ?? this.eliminatedPlayerIds,
       readyToVoteUserIds: readyToVoteUserIds ?? this.readyToVoteUserIds,
@@ -262,8 +368,12 @@ class GameRoomEntity {
       'status': status.name,
       'phase': phase.name,
       'phaseEndTime': phaseEndTime?.toIso8601String(),
+      'sunriseEndTime': sunriseEndTime?.toIso8601String(),
+      if (voteElimination != null) 'voteElimination': voteElimination!.toJson(),
       'winningFaction': winningFaction,
       'nightFacts': nightFacts,
+      'revealedRoles': revealedRoles,
+      'roleCounts': roleCounts,
       'alivePlayerIds': alivePlayerIds,
       'eliminatedPlayerIds': eliminatedPlayerIds,
       'readyToVoteUserIds': readyToVoteUserIds,
@@ -289,7 +399,14 @@ class GameRoomEntity {
       phaseEndTime: json['phaseEndTime'] != null
           ? DateTime.parse(json['phaseEndTime'])
           : null,
+      sunriseEndTime: json['sunriseEndTime'] != null
+          ? DateTime.parse(json['sunriseEndTime'])
+          : null,
       winningFaction: json['winningFaction'],
+      voteElimination: VoteElimination.fromJson(json['voteElimination']),
+      revealedRoles:
+          Map<String, String>.from(json['revealedRoles'] ?? const {}),
+      roleCounts: Map<String, int>.from(json['roleCounts'] ?? const {}),
       nightFacts: json['nightFacts'] != null
           ? Map<String, String>.from(json['nightFacts'])
           : null,

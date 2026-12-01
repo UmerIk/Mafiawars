@@ -18,6 +18,7 @@ void main() {
       expect(docCount, 1);
       expect(detCount, 1);
       expect(civCount, 2);
+      expect(roles.values.where((r) => r == PlayerRole.snitch), isEmpty);
     });
 
     test('allocates 2 Mafia for 6 players', () {

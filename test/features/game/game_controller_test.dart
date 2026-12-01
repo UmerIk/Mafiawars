@@ -1,3 +1,8 @@
+import 'package:flutter/material.dart';
+import 'package:my_flutter_app/features/game/domain/room_access_error.dart';
+import 'package:my_flutter_app/features/lobby/presentation/room_invite_join.dart';
+import 'dart:async';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:my_flutter_app/features/game/domain/entities/chat_message_entity.dart';
@@ -7,10 +12,14 @@ import 'package:my_flutter_app/features/game/presentation/providers/game_provide
 
 class FakeGameRepository implements GameRepository {
   GameRoomEntity? mockRoom;
+  Completer<void>? createGate;
+  String? liveRoomId;
+  String? confirmedRoomId;
   List<RoomPlayerEntity> mockPlayers = [];
 
   @override
   Future<GameRoomEntity> createRoom({int maxPlayers = 12}) async {
+    if (createGate != null) await createGate!.future;
     mockRoom = GameRoomEntity(
       roomId: 'room_abc',
       code: 'TEST66',
@@ -35,7 +44,12 @@ class FakeGameRepository implements GameRepository {
   }
 
   @override
-  Future<GameRoomEntity> joinRoomByCode(String code) async {
+  Future<GameRoomEntity> joinRoomByCode(String code,
+      {String? expectedRoomId, String? confirmedDepartureRoomId}) async {
+    if (liveRoomId != null && confirmedDepartureRoomId != liveRoomId) {
+      throw RoomAccessError.alreadyJoined(liveRoomId!);
+    }
+    confirmedRoomId = confirmedDepartureRoomId;
     if (mockRoom != null && mockRoom!.code == code.toUpperCase()) {
       mockRoom = mockRoom!.copyWith(playerCount: mockRoom!.playerCount + 1);
       return mockRoom!;
@@ -44,16 +58,19 @@ class FakeGameRepository implements GameRepository {
   }
 
   @override
+  Future<void> leaveActiveRoom() => leaveRoom(mockRoom?.roomId ?? '');
+
+  @override
   Future<void> leaveRoom(String roomId) async {
     mockRoom = null;
     mockPlayers = [];
   }
 
   @override
-  Future<void> toggleReadyStatus(String roomId) async {
+  Future<void> markLobbyReady(String roomId) async {
     if (mockPlayers.isNotEmpty) {
       final p = mockPlayers.first;
-      mockPlayers[0] = p.copyWith(isReady: !p.isReady);
+      mockPlayers[0] = p.copyWith(isReady: true);
     }
   }
 
@@ -65,7 +82,8 @@ class FakeGameRepository implements GameRepository {
   }
 
   @override
-  Stream<GameRoomEntity?> getRoomStream(String roomId) => Stream.value(mockRoom);
+  Stream<GameRoomEntity?> getRoomStream(String roomId) =>
+      Stream.value(mockRoom);
 
   @override
   Stream<List<RoomPlayerEntity>> getRoomPlayersStream(String roomId) =>
@@ -73,26 +91,32 @@ class FakeGameRepository implements GameRepository {
 
   @override
   Future<PlayerRoleEntity?> getMyRole(String roomId) async =>
-      const PlayerRoleEntity(userId: 'host_uid', role: PlayerRole.mafia, faction: 'MAFIA');
+      const PlayerRoleEntity(
+          userId: 'host_uid', role: PlayerRole.mafia, faction: 'MAFIA');
 
   @override
-  Stream<PlayerRoleEntity?> getMyRoleStream(String roomId) => Stream.value(
-      const PlayerRoleEntity(userId: 'host_uid', role: PlayerRole.mafia, faction: 'MAFIA'));
+  Stream<PlayerRoleEntity?> getMyRoleStream(String roomId) =>
+      Stream.value(const PlayerRoleEntity(
+          userId: 'host_uid', role: PlayerRole.mafia, faction: 'MAFIA'));
 
   @override
-  Future<void> submitPhaseAction({required String roomId, required String targetUserId}) async {}
+  Future<void> submitPhaseAction(
+      {required String roomId, required String targetUserId}) async {}
 
   @override
-  Future<void> submitDayVote({required String roomId, required String targetUserId}) async {}
+  Future<void> submitDayVote(
+      {required String roomId, required String targetUserId}) async {}
 
   @override
   Future<void> toggleReadyToVote(String roomId) async {}
 
   @override
-  Future<void> sendMafiaChatMessage({required String roomId, required String message}) async {}
+  Future<void> sendMafiaChatMessage(
+      {required String roomId, required String message}) async {}
 
   @override
-  Stream<List<MafiaChatMessageEntity>> getMafiaChatStream(String roomId) => Stream.value([]);
+  Stream<List<MafiaChatMessageEntity>> getMafiaChatStream(String roomId) =>
+      Stream.value([]);
 
   @override
   Future<void> sendMultiChannelChatMessage({
@@ -105,13 +129,16 @@ class FakeGameRepository implements GameRepository {
   Stream<List<ChatMessageEntity>> getMultiChannelChatStream({
     required String roomId,
     required String channel,
-  }) => Stream.value([]);
+  }) =>
+      Stream.value([]);
 
   @override
-  Stream<Map<String, String>> getRoomVotesStream(String roomId) => Stream.value({});
+  Stream<Map<String, String>> getRoomVotesStream(String roomId) =>
+      Stream.value({});
 
   @override
-  Stream<Map<String, String>> getRoomActionsStream(String roomId) => Stream.value({});
+  Stream<Map<String, String>> getRoomActionsStream(String roomId) =>
+      Stream.value({});
 
   @override
   Future<void> advanceGamePhase(String roomId) async {}
@@ -154,5 +181,53 @@ void main() {
 
     final joinedRoom = await controller.joinRoomByCode('TEST66');
     expect(joinedRoom?.playerCount, 2);
+  });
+
+  test('GameController blocks a join while a create is still pending',
+      () async {
+    final controller = container.read(gameControllerProvider.notifier);
+    final gate = fakeRepo.createGate = Completer<void>();
+    final creation = controller.createRoom();
+
+    expect(await controller.joinRoomByCode('TEST66'), isNull);
+    expect(container.read(gameControllerProvider).isLoading, isTrue);
+    gate.complete();
+    expect((await creation)?.playerCount, 1);
+  });
+
+  testWidgets('a live match is released only after confirming the invite',
+      (tester) async {
+    final destination = await fakeRepo.createRoom();
+    fakeRepo.liveRoomId = 'current-match';
+    GameRoomEntity? joined;
+    await tester.pumpWidget(UncontrolledProviderScope(
+      container: container,
+      child: MaterialApp(
+        home: Scaffold(body: Consumer(builder: (context, ref, _) {
+          return TextButton(
+            onPressed: () async {
+              joined = await joinRoomInvite(context, ref,
+                  code: destination.code, roomId: destination.roomId);
+            },
+            child: const Text('Accept invite'),
+          );
+        })),
+      ),
+    ));
+
+    await tester.tap(find.text('Accept invite'));
+    await tester.pumpAndSettle();
+    expect(find.text('Join this room?'), findsOneWidget);
+    await tester.tap(find.text('Cancel'));
+    await tester.pumpAndSettle();
+    expect(joined, isNull);
+    expect(fakeRepo.confirmedRoomId, isNull);
+
+    await tester.tap(find.text('Accept invite'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Leave and Join'));
+    await tester.pumpAndSettle();
+    expect(joined?.roomId, destination.roomId);
+    expect(fakeRepo.confirmedRoomId, 'current-match');
   });
 }

@@ -11,6 +11,9 @@ class PlayerStateAvatar extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     if (player.isAlive) return AgentAvatar(value: player.avatarUrl, size: size);
+    if (player.eliminationType == 'disconnected') {
+      return AgentAvatar(value: player.avatarUrl, size: size);
+    }
     final jailed = player.eliminationType == 'eliminated';
     return Semantics(
         label: jailed ? 'Eliminated by vote' : 'Killed at night',

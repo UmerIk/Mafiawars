@@ -9,8 +9,6 @@ typedef NightActionSession = ({
   GamePhase phase,
   DateTime? deadline
 });
-final sunriseDismissedProvider = StateProvider.autoDispose
-    .family<bool, NightActionSession>((ref, session) => false);
 
 bool canChooseNightTarget(
     {required GamePhase phase,
@@ -59,3 +57,7 @@ final nightActionProvider = StateNotifierProvider.autoDispose
     .family<NightActionController, AsyncValue<String?>, NightActionSession>(
         (ref, session) => NightActionController(
             ref.watch(gameRepositoryProvider), session.roomId));
+
+/// Selecting a target is local until the player presses Submit.
+final nightActionDraftProvider = StateProvider.autoDispose
+    .family<String?, NightActionSession>((ref, session) => null);

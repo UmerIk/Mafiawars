@@ -1,5 +1,6 @@
 import 'package:flutter/foundation.dart';
 import '../../domain/entities/game_room_entity.dart';
+import '../../domain/game_phase_timing.dart';
 
 class GamePhaseResult {
   final GamePhase nextPhase;
@@ -8,6 +9,7 @@ class GamePhaseResult {
   final List<String> eliminatedPlayerIds;
   final String? winningFaction;
   final Map<String, String>? nightFacts;
+  final VoteElimination? voteElimination;
 
   const GamePhaseResult({
     required this.nextPhase,
@@ -16,67 +18,68 @@ class GamePhaseResult {
     required this.eliminatedPlayerIds,
     this.winningFaction,
     this.nightFacts,
+    this.voteElimination,
   });
 }
 
 class GameStateMachine {
-  static const Duration nightPhaseDuration = Duration(seconds: 20);
-  static const Duration dayDiscussionDuration = Duration(minutes: 4);
+  static const Duration nightPhaseDuration = GamePhaseTiming.nightAction;
+  static const Duration dayDiscussionDuration = GamePhaseTiming.discussion;
   static const Duration dayVotingDuration = Duration(seconds: 45);
 
   static String? checkVictory({
     required Map<String, PlayerRole> playerRoles,
     required List<String> alivePlayerIds,
   }) {
-    int mafiaCount = 0;
-    int doctorCount = 0;
-    int detectiveCount = 0;
-    int civilianCount = 0;
+    var mafiaCount = 0;
+    var doctorCount = 0;
+    var townCount = 0;
 
+    // The Snitch shares the Mafia outcome but does not count toward parity
+    // or the rules for the last few Mafia and Town players.
     for (final uid in alivePlayerIds) {
-      final role = playerRoles[uid] ?? PlayerRole.civilian;
-      switch (role) {
+      switch (playerRoles[uid] ?? PlayerRole.civilian) {
         case PlayerRole.mafia:
-        case PlayerRole.snitch:
           mafiaCount++;
+          break;
+        case PlayerRole.snitch:
           break;
         case PlayerRole.doctor:
           doctorCount++;
+          townCount++;
           break;
         case PlayerRole.detective:
-          detectiveCount++;
-          break;
         case PlayerRole.civilian:
-          civilianCount++;
+          townCount++;
           break;
       }
     }
 
-    final totalAlive = alivePlayerIds.length;
+    final totalAlive = mafiaCount + townCount;
 
     if (mafiaCount == 0) {
       return 'TOWN';
     }
 
-    // 2 players left: 1 Doctor + 1 Mafia/Snitch -> Mafia wins
+    // 2 players left: 1 Doctor + 1 Mafia -> Mafia wins
     if (totalAlive == 2 && mafiaCount == 1 && doctorCount == 1) {
-      debugPrint('[GameStateMachine] Victory: MAFIA wins (2 players left: 1 Doctor + 1 Mafia/Snitch)');
+      debugPrint('[GameStateMachine] Victory: MAFIA wins (2 players left: 1 Doctor + 1 Mafia)');
       return 'MAFIA';
     }
 
     // 3 players left: If Doctor is ALIVE (doctorCount == 1), game CONTINUES so Doctor can save target
     if (totalAlive == 3 && mafiaCount == 1 && doctorCount == 1) {
-      debugPrint('[GameStateMachine] 3 players left (1 Mafia/Snitch + 1 Doctor + 1 Town): Doctor is alive, game CONTINUES.');
+      debugPrint('[GameStateMachine] 3 players left (1 Mafia + 1 Doctor + 1 Town): Doctor is alive, game CONTINUES.');
       return null;
     }
 
     // 3 players left: If Doctor is DEAD (doctorCount == 0) -> Mafia wins
     if (totalAlive == 3 && mafiaCount == 1 && doctorCount == 0) {
-      debugPrint('[GameStateMachine] Victory: MAFIA wins (3 players left: 1 Mafia/Snitch + 2 Town, Doctor is dead)');
+      debugPrint('[GameStateMachine] Victory: MAFIA wins (3 players left: 1 Mafia + 2 Town, Doctor is dead)');
       return 'MAFIA';
     }
 
-    if (mafiaCount >= (totalAlive - mafiaCount)) {
+    if (mafiaCount >= townCount) {
       return 'MAFIA';
     }
 
@@ -140,60 +143,25 @@ class GameStateMachine {
         final doctorSaveTarget = phaseActions['nightDoctor'];
         final detectiveTarget = phaseActions['nightDetective'];
 
-        bool mafiaActed = mafiaKillTarget != null && mafiaKillTarget.isNotEmpty;
-        bool doctorActed = doctorSaveTarget != null && doctorSaveTarget.isNotEmpty;
-        bool detectiveActed = detectiveTarget != null && detectiveTarget.isNotEmpty;
-
-        if (!mafiaActed && !doctorActed && !detectiveActed) {
-          debugPrint('🛡️ [GameStateMachine] No actions found during nightDetective resolution. Preserving existing nightFacts.');
-          return GamePhaseResult(
-            nextPhase: GamePhase.dayDiscussion,
-            phaseDuration: dayDiscussionDuration,
-            alivePlayerIds: newAlive,
-            eliminatedPlayerIds: newEliminated,
-            nightFacts: null,
-          );
+        // A departed target is already out of play. Never report a second death.
+        final attacked = mafiaKillTarget != null && newAlive.contains(mafiaKillTarget);
+        final saved = attacked && mafiaKillTarget == doctorSaveTarget;
+        final victim = attacked && !saved ? mafiaKillTarget : null;
+        if (victim != null) {
+          newAlive.remove(victim);
+          newEliminated.add(victim);
         }
 
-        bool doctorSaved = false;
-        if (mafiaActed && doctorActed && mafiaKillTarget == doctorSaveTarget) {
-          doctorSaved = true;
-          debugPrint('💉 [GameStateMachine] Doctor successfully saved target: $doctorSaveTarget');
-        } else if (mafiaActed) {
-          if (newAlive.contains(mafiaKillTarget)) {
-            newAlive.remove(mafiaKillTarget);
-            newEliminated.add(mafiaKillTarget);
-            debugPrint('💀 [GameStateMachine] Mafia successfully killed target: $mafiaKillTarget');
-          }
-        }
-
-        final killedUsername = mafiaKillTarget ?? 'Someone';
-
-        // Detective guess right or wrong (Snitch investigates as citizen -> guessRight is false)
-        bool detectiveRight = false;
-        if (detectiveActed) {
-          final targetRole = playerRoles[detectiveTarget] ?? PlayerRole.civilian;
-          detectiveRight = (targetRole == PlayerRole.mafia); // Snitch is not Mafia role, so detective sees citizen
-        }
-
-        // Construct briefing string
-        String briefingText = '';
-        if (doctorSaved && detectiveRight) {
-          briefingText = 'Mafia tried to kill someone but doctor saved that person and detective has made a right guess';
-        } else if (doctorSaved && !detectiveRight) {
-          briefingText = 'Mafia tried to kill someone but doctor saved that person and detective has made a wrong guess';
-        } else if (!doctorSaved && mafiaActed && detectiveRight) {
-          briefingText = 'Mafia killed $killedUsername , doctor saved the wrong person and detective has made a right guess';
-        } else if (!doctorSaved && mafiaActed && !detectiveRight) {
-          briefingText = 'Mafia killed $killedUsername , doctor saved the wrong person and detective has made a wrong guess';
-        } else {
-          briefingText = 'Mafia killed $killedUsername , doctor saved the wrong person and detective has made a wrong guess';
-        }
-
-        debugPrint('☀️ [GameStateMachine] Sunrise Briefing Summary Generated: "$briefingText"');
-
-        final nightFacts = {
-          'summary': briefingText,
+        final detectiveActed = detectiveTarget != null && currentAliveIds.contains(detectiveTarget);
+        final detectiveRight = detectiveActed && playerRoles[detectiveTarget] == PlayerRole.mafia;
+        final nightFacts = <String, String>{
+          'summary': victim != null
+              ? 'Mafia killed $victim.'
+              : saved ? 'The Doctor prevented a Mafia attack.' : 'No agent was killed overnight.',
+          'mafia': victim != null ? 'killed' : attacked ? 'blocked' : 'inactive',
+          if (victim != null) 'victimId': victim,
+          'doctor': saved ? 'saved' : doctorSaveTarget == null ? 'inactive' : 'missed',
+          'detective': !detectiveActed ? 'inactive' : detectiveRight ? 'correct' : 'wrong',
         };
 
         final victory = checkVictory(
@@ -229,6 +197,7 @@ class GameStateMachine {
         );
 
       case GamePhase.dayVoting:
+        VoteElimination? voteElimination;
         // Tally Votes
         if (dayVotes.isNotEmpty) {
           final Map<String, int> voteCounts = {};
@@ -254,6 +223,13 @@ class GameStateMachine {
             final target = highestTarget!;
             newAlive.remove(target);
             newEliminated.add(target);
+            voteElimination = VoteElimination(
+              playerId: target,
+              voterIds: [
+                for (final vote in dayVotes.entries)
+                  if (vote.value == target) vote.key,
+              ],
+            );
           }
         }
 
@@ -274,7 +250,9 @@ class GameStateMachine {
 
         return GamePhaseResult(
           nextPhase: GamePhase.nightMafia,
-          phaseDuration: nightPhaseDuration,
+          phaseDuration: nightPhaseDuration +
+              (voteElimination == null ? Duration.zero : GamePhaseTiming.eliminationDecision),
+          voteElimination: voteElimination,
           alivePlayerIds: newAlive,
           eliminatedPlayerIds: newEliminated,
         );

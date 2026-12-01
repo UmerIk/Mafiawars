@@ -1,8 +1,20 @@
+import 'dart:developer' as developer;
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../data/repositories/game_repository_impl.dart';
 import '../../domain/entities/game_room_entity.dart';
+import '../../domain/room_access_error.dart';
 import '../../domain/repositories/game_repository.dart';
+
+// One clock subscription updates all countdown surfaces in the room.
+final gameClockProvider = StreamProvider.autoDispose<DateTime>((ref) async* {
+  yield DateTime.now();
+  yield* Stream.periodic(const Duration(seconds: 1), (_) => DateTime.now());
+});
+
+final roomInlineFeedbackProvider =
+    StateProvider.autoDispose.family<String?, String>((ref, roomId) => null);
 
 final gameRepositoryProvider = Provider<GameRepository>((ref) {
   return GameRepositoryImpl();
@@ -23,7 +35,13 @@ final roomPlayersStreamProvider =
 final myRoleStreamProvider =
     StreamProvider.family<PlayerRoleEntity?, String>((ref, roomId) {
   final gameRepo = ref.watch(gameRepositoryProvider);
-  return gameRepo.getMyRoleStream(roomId);
+  return gameRepo.getMyRoleStream(roomId).handleError(
+    (Object error, StackTrace stack) {
+      developer.log('Could not load the private role',
+          name: 'Game', error: error, stackTrace: stack);
+      Error.throwWithStackTrace(error, stack);
+    },
+  );
 });
 
 final mafiaChatStreamProvider =
@@ -49,37 +67,55 @@ class GameController extends StateNotifier<AsyncValue<void>> {
 
   GameController(this._gameRepository) : super(const AsyncValue.data(null));
 
-  Future<GameRoomEntity?> createRoom({int maxPlayers = 12}) async {
+  Future<T?> _roomOperation<T>(
+    String operation,
+    Future<T> Function() perform,
+  ) async {
+    if (state.isLoading) return null;
     state = const AsyncValue.loading();
-    GameRoomEntity? room;
-    state = await AsyncValue.guard(() async {
-      room = await _gameRepository.createRoom(maxPlayers: maxPlayers);
-    });
-    return room;
+    try {
+      final result = await perform();
+      state = const AsyncValue.data(null);
+      return result;
+    } catch (error, stackTrace) {
+      developer.log('Could not $operation room',
+          name: 'RoomMembership', error: error, stackTrace: stackTrace);
+      state = AsyncValue.error(error, stackTrace);
+      return null;
+    }
   }
 
-  Future<GameRoomEntity?> joinRoomByCode(String code) async {
-    state = const AsyncValue.loading();
-    GameRoomEntity? room;
-    state = await AsyncValue.guard(() async {
-      room = await _gameRepository.joinRoomByCode(code);
-    });
-    return room;
+  Future<GameRoomEntity?> createRoom({int maxPlayers = 12}) =>
+      _roomOperation('create', () => _gameRepository.createRoom(maxPlayers: maxPlayers));
+
+  Future<GameRoomEntity?> joinRoomByCode(String code, {String? expectedRoomId, String? confirmedDepartureRoomId}) =>
+      _roomOperation('join', () => _gameRepository.joinRoomByCode(
+            code, expectedRoomId: expectedRoomId,
+            confirmedDepartureRoomId: confirmedDepartureRoomId,
+          ));
+
+  void clearRoomSwitchConfirmation(String roomId) {
+    final error = state.error;
+    if (error is RoomAccessError && error.activeRoomId == roomId) {
+      state = const AsyncValue.data(null);
+    }
+  }
+
+  Future<void> leaveActiveRoom() async {
+    await _roomOperation('leave active', _gameRepository.leaveActiveRoom);
   }
 
   Future<void> leaveRoom(String roomId) async {
-    state = const AsyncValue.loading();
-    state = await AsyncValue.guard(() => _gameRepository.leaveRoom(roomId));
+    await _roomOperation('leave', () => _gameRepository.leaveRoom(roomId));
   }
 
-  Future<void> toggleReadyStatus(String roomId) async {
-    state = const AsyncValue.loading();
-    state = await AsyncValue.guard(() => _gameRepository.toggleReadyStatus(roomId));
+  Future<void> markLobbyReady(String roomId) async {
+    await _roomOperation(
+        'mark ready in', () => _gameRepository.markLobbyReady(roomId));
   }
 
   Future<void> startGame(String roomId) async {
-    state = const AsyncValue.loading();
-    state = await AsyncValue.guard(() => _gameRepository.startGame(roomId));
+    await _roomOperation('start', () => _gameRepository.startGame(roomId));
   }
 
   Future<void> submitPhaseAction({
@@ -119,8 +155,7 @@ class GameController extends StateNotifier<AsyncValue<void>> {
   }
 
   Future<void> resetRoomToLobby(String roomId) async {
-    state = const AsyncValue.loading();
-    state = await AsyncValue.guard(() => _gameRepository.resetRoomToLobby(roomId));
+    await _roomOperation('reopen', () => _gameRepository.resetRoomToLobby(roomId));
   }
 }
 

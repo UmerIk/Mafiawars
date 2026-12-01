@@ -1,8 +1,11 @@
 // Created by Hamza Ali on 2026-11-25.
+import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../../core/widgets/design/design_components.dart';
 import '../../domain/entities/game_room_entity.dart';
+import '../../domain/room_access_error.dart';
+import 'game_floating_controls.dart';
 import 'room_player_tile.dart';
 
 class RoomLobbyView extends StatelessWidget {
@@ -17,7 +20,7 @@ class RoomLobbyView extends StatelessWidget {
       required this.onInvite,
       required this.onChat,
       required this.onStart,
-      required this.onReady,
+      required this.onMarkReady,
       required this.onRetry,
       required this.onPlayerTap,
       this.unreadCount = 0});
@@ -30,19 +33,26 @@ class RoomLobbyView extends StatelessWidget {
       onInvite,
       onChat,
       onStart,
-      onReady,
+      onMarkReady,
       onRetry;
   final ValueChanged<RoomPlayerEntity> onPlayerTap;
   final int unreadCount;
   @override
   Widget build(BuildContext context) {
     final data = players.valueOrNull ?? [];
+    final narrow = MediaQuery.sizeOf(context).width < 380;
     final isHost = room.hostId == currentUid;
-    final mine =
+    final currentPlayer =
         data.where((player) => player.userId == currentUid).firstOrNull;
+    final canUpdate = players.hasValue &&
+        !players.hasError &&
+        !players.isLoading &&
+        !action.isLoading;
+    final hasMinimum = data.length >= GameRoomEntity.minimumPlayers;
+    final guestsReady = room.allGuestsReady(data);
     return MafiaPage(
         scrollable: false,
-        padding: const EdgeInsets.fromLTRB(30, 76, 30, 34),
+        padding: const EdgeInsets.fromLTRB(30, 0, 30, 16),
         child: Column(children: [
           RoomCodePanel(
               code: room.code,
@@ -52,29 +62,25 @@ class RoomLobbyView extends StatelessWidget {
           const SizedBox(height: 10),
           Row(children: [
             AppIconButton(
-                icon: Icons.arrow_back,
-                label: 'Leave room',
-                onPressed: onLeave),
+                icon: AppGlyph.back, label: 'Leave room', onPressed: onLeave),
             const SizedBox(width: 10),
             Expanded(
                 child: AppButton(
-                    text: MediaQuery.sizeOf(context).width < 380
-                        ? 'Invite'
-                        : 'Invite Friends',
+                    text: narrow ? 'Invite' : 'Invite Friends',
                     padding: const EdgeInsets.symmetric(horizontal: 12),
                     variant: AppButtonVariant.secondary,
-                    icon: Icons.mark_email_unread_rounded,
+                    icon: AppGlyph.invite,
                     onPressed: onInvite)),
             const SizedBox(width: 10),
             AppIconButton(
-                icon: Icons.chat_bubble_rounded,
+                icon: AppGlyph.chat,
                 label:
                     'Game chat${unreadCount > 0 ? ', $unreadCount unread' : ''}',
                 onPressed: onChat,
                 child: Badge(
                     isLabelVisible: unreadCount > 0,
                     label: Text('$unreadCount'),
-                    child: const Icon(Icons.chat_bubble_rounded,
+                    child: const AppIcon(AppGlyph.chat,
                         color: AppColors.figmaWhite, size: 30)))
           ]),
           const SizedBox(height: 20),
@@ -91,36 +97,76 @@ class RoomLobbyView extends StatelessWidget {
                       slotCount: room.maxPlayers,
                       onPlayerTap: onPlayerTap))),
           if (action.hasError)
-            const Padding(
-                padding: EdgeInsets.only(top: 8),
-                child: Text('Could not update the room. Please try again.',
-                    style: AppTypography.uiCaption)),
-          if (isHost && data.length < 5 && !players.isLoading)
-            const Padding(
-                padding: EdgeInsets.only(top: 8),
-                child: Text('At least 5 agents are needed to start.',
-                    style: AppTypography.uiCaption)),
+            Padding(
+              padding: const EdgeInsets.only(top: 8),
+              child: Text(
+                switch (action.error) {
+                  RoomAccessError(:final message) => message,
+                  FirebaseException(code: 'permission-denied') =>
+                    'You do not have permission to update this room.',
+                  FirebaseException(
+                    code: 'unavailable' || 'deadline-exceeded'
+                  ) =>
+                    'Could not connect to the room. Please try again.',
+                  _ => 'Could not update the room. Please try again.',
+                },
+                textAlign: TextAlign.center,
+                style: AppTypography.uiCaption,
+              ),
+            ),
+          if (isHost && players.hasValue && (!hasMinimum || !guestsReady))
+            Padding(
+              padding: const EdgeInsets.only(top: 8),
+              child: Text(
+                !hasMinimum
+                    ? 'At least ${GameRoomEntity.minimumPlayers} agents are needed to start.'
+                    : 'Waiting for all agents to mark ready.',
+                textAlign: TextAlign.center,
+                style: AppTypography.uiCaption,
+              ),
+            ),
           const SizedBox(height: 12),
-          AppButton(
-              text: isHost
-                  ? 'Start Game'
-                  : mine?.isReady == true
-                      ? 'Mark As Not Ready'
-                      : 'Mark As Ready',
-              icon: isHost ? null : Icons.check_circle_outline,
-              isFullWidth: true,
-              variant: isHost
-                  ? AppButtonVariant.primary
-                  : AppButtonVariant.secondary,
-              isLoading: action.isLoading,
-              onPressed: action.isLoading ||
-                      players.hasError ||
-                      players.isLoading ||
-                      (isHost ? data.length < 5 : mine == null)
-                  ? null
-                  : isHost
-                      ? onStart
-                      : onReady)
+          RoomVoiceToolbar(
+            roomId: room.roomId,
+            canUseMicrophone: currentPlayer != null,
+            widthUnits: narrow ? 5 : 4,
+            horizontalPadding: narrow ? 14 : 22,
+            iconColor: AppColors.figmaPink,
+            controls: (size, microphone, speaker) => [
+              microphone,
+              const SizedBox(width: 8),
+              speaker,
+              const SizedBox(width: 10),
+              Expanded(
+                child: isHost
+                    ? AppButton(
+                        text: 'Start Game',
+                        height: size,
+                        isFullWidth: true,
+                        isLoading: action.isLoading,
+                        onPressed: canUpdate && hasMinimum && guestsReady
+                            ? onStart
+                            : null,
+                      )
+                    : AppButton(
+                        text: currentPlayer?.isReady == true
+                            ? 'Ready'
+                            : 'Mark As Ready',
+                        height: size,
+                        padding: const EdgeInsets.symmetric(horizontal: 6),
+                        isFullWidth: true,
+                        isLoading: action.isLoading,
+                        variant: AppButtonVariant.outlined,
+                        fontSize: narrow ? 12 : 16,
+                        leading: const AppIcon(AppGlyph.confirm,
+                            size: 16, color: AppColors.figmaPink),
+                        onPressed: canUpdate && currentPlayer?.isReady == false
+                            ? onMarkReady
+                            : null,
+                      ),
+              ),
+            ],
+          ),
         ]));
   }
 }
@@ -157,7 +203,7 @@ class RoomCodePanel extends StatelessWidget {
         IconButton(
             tooltip: 'Copy room code',
             onPressed: onCopy,
-            icon: const Icon(Icons.copy_outlined, color: AppColors.figmaWhite)),
+            icon: const AppIcon(AppGlyph.copy, color: AppColors.figmaWhite)),
         Container(
             height: 36,
             width: 1,

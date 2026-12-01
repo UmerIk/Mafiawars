@@ -9,7 +9,7 @@ class RoleAllocator {
 
     final total = playerIds.length;
     int mafiaCount = 1;
-    bool includeSnitch = total > 8;
+    final includeSnitch = total > 8;
 
     if (total >= 9) {
       mafiaCount = 3;
@@ -24,7 +24,6 @@ class RoleAllocator {
       roles.add(PlayerRole.mafia);
     }
 
-    // Add Snitch if total > 8
     if (includeSnitch) {
       roles.add(PlayerRole.snitch);
     }

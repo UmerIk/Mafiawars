@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import '../../../../core/widgets/design/app_icon.dart';
 import '../../../audio/providers/audio_providers.dart';
 
 class FloatingAudioControls extends ConsumerWidget {
@@ -13,6 +14,7 @@ class FloatingAudioControls extends ConsumerWidget {
     final isConnectedAsync = ref.watch(isAudioConnectedProvider);
     final isMuted = isMutedAsync.value ?? false;
     final isConnected = isConnectedAsync.value ?? false;
+    final output = ref.watch(appAudioOutputProvider);
     final audioService = ref.watch(liveKitAudioServiceProvider);
 
     return Container(
@@ -34,42 +36,64 @@ class FloatingAudioControls extends ConsumerWidget {
         children: [
           // MIC MUTE / UNMUTE BUTTON
           IconButton(
-            icon: Icon(
-              isMuted ? Icons.mic_off : Icons.mic,
-              color: isMuted ? Colors.redAccent : Colors.white,
-            ),
+            icon: Text(isMuted ? 'Unmute' : 'Mute',
+                style: TextStyle(
+                    color: isMuted ? Colors.redAccent : Colors.white)),
             style: IconButton.styleFrom(
               backgroundColor: isMuted
                   ? Colors.redAccent.withOpacity(0.2)
                   : const Color(0xFF0B0C10),
             ),
-            onPressed: () => audioService.toggleMicrophone(),
+            onPressed: !isConnected
+                ? null
+                : () async {
+                    try {
+                      await audioService.toggleMicrophone();
+                    } catch (error, stack) {
+                      debugPrint('Could not update microphone: $error\n$stack');
+                      if (context.mounted) {
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          const SnackBar(content: Text('Could not update the microphone.')),
+                        );
+                      }
+                    }
+                  },
             tooltip: isMuted ? 'Unmute Microphone' : 'Mute Microphone',
           ),
           const SizedBox(width: 12),
 
-          // SPEAKERPHONE / EARPIECE TOGGLE
+          // LOCAL AUDIO OUTPUT TOGGLE
           IconButton(
-            icon: Icon(
-              audioService.isSpeakerphoneOn
-                  ? Icons.volume_up
-                  : Icons.hearing,
-              color: Colors.white,
+            icon: Text(
+              output.muted ? 'Unmute audio' : 'Mute audio',
+              style: const TextStyle(color: Colors.white),
             ),
             style: IconButton.styleFrom(
               backgroundColor: const Color(0xFF0B0C10),
             ),
-            onPressed: () => audioService
-                .setSpeakerphoneEnabled(!audioService.isSpeakerphoneOn),
-            tooltip: audioService.isSpeakerphoneOn
-                ? 'Switch to Earpiece'
-                : 'Switch to Speakerphone',
+            onPressed: output.busy
+                ? null
+                : () async {
+                    try {
+                      await ref.read(appAudioOutputProvider.notifier).toggle();
+                    } catch (error, stack) {
+                      debugPrint(
+                          'Could not update audio output: $error\n$stack');
+                      if (context.mounted) {
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          const SnackBar(
+                              content: Text('Could not update audio output.')),
+                        );
+                      }
+                    }
+                  },
+            tooltip: output.muted ? 'Unmute app audio' : 'Mute app audio',
           ),
           const SizedBox(width: 12),
 
           // DISCONNECT / LEAVE AUDIO BUTTON
           IconButton(
-            icon: const Icon(Icons.call_end, color: Colors.white),
+            icon: const AppIcon(AppGlyph.logout, color: Colors.white),
             style: IconButton.styleFrom(
               backgroundColor: const Color(0xFFFF1E56),
             ),

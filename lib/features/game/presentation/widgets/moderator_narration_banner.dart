@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:google_fonts/google_fonts.dart';
+import '../../../../core/widgets/design/app_icon.dart';
 import '../../../audio/providers/audio_providers.dart';
 
 class ModeratorNarrationBanner extends ConsumerStatefulWidget {
@@ -67,7 +68,7 @@ class _ModeratorNarrationBannerState
             const CircleAvatar(
               radius: 16,
               backgroundColor: Color(0xFFFF1E56),
-              child: Icon(Icons.psychology, size: 20, color: Colors.white),
+              child: AppIcon(AppGlyph.agent, size: 20, color: Colors.white),
             ),
             const SizedBox(width: 12),
             Expanded(

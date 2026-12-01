@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
+import '../../../../core/widgets/design/app_icon.dart';
 import '../../domain/entities/game_room_entity.dart';
+import 'player_role_glyph.dart';
 
 class GoogleMeetPlayerCard extends StatefulWidget {
   final RoomPlayerEntity player;
@@ -66,25 +68,12 @@ class _GoogleMeetPlayerCardState extends State<GoogleMeetPlayerCard>
     }
   }
 
-  String _getRoleEmoji(PlayerRole? role) {
-    switch (role) {
-      case PlayerRole.mafia:
-        return '💀';
-      case PlayerRole.doctor:
-        return '🩺';
-      case PlayerRole.detective:
-        return '🔍';
-      case PlayerRole.civilian:
-      default:
-        return '👤';
-    }
-  }
-
   @override
   Widget build(BuildContext context) {
     final player = widget.player;
     final isSpeaking = widget.isSpeaking && player.isAlive;
     final role = widget.revealedRole;
+    final roleGlyph = role?.glyph;
     final hasValidAvatar = player.avatarUrl.isNotEmpty &&
         (player.avatarUrl.startsWith('http://') || player.avatarUrl.startsWith('https://'));
 
@@ -143,7 +132,8 @@ class _GoogleMeetPlayerCardState extends State<GoogleMeetPlayerCard>
                             ? NetworkImage(player.avatarUrl)
                             : null,
                         child: !hasValidAvatar
-                            ? const Icon(Icons.person, size: 26, color: Colors.white)
+                            ? const AppIcon(AppGlyph.user,
+                                size: 26, color: Colors.white)
                             : null,
                       ),
                       const SizedBox(height: 6),
@@ -156,9 +146,11 @@ class _GoogleMeetPlayerCardState extends State<GoogleMeetPlayerCard>
                             borderRadius: BorderRadius.circular(4),
                           ),
                           child: Text(
-                            player.eliminationType == 'eliminated'
-                                ? 'ELIMINATED 👞'
-                                : (widget.statusLabel ?? 'KILLED 💀'),
+                            switch (player.eliminationType) {
+                              'disconnected' => 'Disconnected',
+                              'eliminated' => 'ELIMINATED',
+                              _ => widget.statusLabel ?? 'KILLED',
+                            },
                             style: const TextStyle(
                               color: Colors.redAccent,
                               fontSize: 9,
@@ -170,7 +162,7 @@ class _GoogleMeetPlayerCardState extends State<GoogleMeetPlayerCard>
                   ),
                 ),
 
-                // MAFIA COLLABORATION SKULL BADGE (TOP RIGHT DURING NIGHT MAFIA)
+                // MAFIA COLLABORATION BADGE (TOP RIGHT DURING NIGHT MAFIA)
                 if (widget.mafiaTargeterNames.isNotEmpty)
                   Positioned(
                     top: 6,
@@ -184,7 +176,7 @@ class _GoogleMeetPlayerCardState extends State<GoogleMeetPlayerCard>
                       child: Row(
                         mainAxisSize: MainAxisSize.min,
                         children: [
-                          const Text('💀', style: TextStyle(fontSize: 10)),
+                          const AppIcon(AppGlyph.agent, size: 12, color: Colors.white),
                           const SizedBox(width: 2),
                           Text(
                             widget.mafiaTargeterNames.join(', '),
@@ -195,8 +187,8 @@ class _GoogleMeetPlayerCardState extends State<GoogleMeetPlayerCard>
                     ),
                   ),
 
-                // ROLE EMOJI BADGE (BOTTOM RIGHT ON GAME OVER)
-                if (role != null)
+                // ROLE BADGE (BOTTOM RIGHT ON GAME OVER)
+                if (roleGlyph != null)
                   Positioned(
                     bottom: 24,
                     right: 6,
@@ -207,8 +199,8 @@ class _GoogleMeetPlayerCardState extends State<GoogleMeetPlayerCard>
                         shape: BoxShape.circle,
                         border: Border.all(color: _getRoleColor(role)),
                       ),
-                      child: Text(_getRoleEmoji(role),
-                          style: const TextStyle(fontSize: 12)),
+                      child: AppIcon(roleGlyph,
+                          size: 12, color: _getRoleColor(role)),
                     ),
                   ),
 
@@ -247,7 +239,8 @@ class _GoogleMeetPlayerCardState extends State<GoogleMeetPlayerCard>
                         color: Colors.amber,
                         shape: BoxShape.circle,
                       ),
-                      child: const Icon(Icons.star, size: 12, color: Colors.black),
+                      child: const AppIcon(AppGlyph.star,
+                          size: 12, color: Colors.black),
                     ),
                   ),
 
@@ -263,12 +256,12 @@ class _GoogleMeetPlayerCardState extends State<GoogleMeetPlayerCard>
                           : Colors.black54,
                       shape: BoxShape.circle,
                     ),
-                    child: Icon(
-                      isSpeaking
-                          ? Icons.volume_up
-                          : Icons.mic_off,
-                      size: 12,
-                      color: isSpeaking ? Colors.white : Colors.white54,
+                    child: Text(
+                      isSpeaking ? 'Speaking' : 'Quiet',
+                      style: TextStyle(
+                        fontSize: 10,
+                        color: isSpeaking ? Colors.white : Colors.white54,
+                      ),
                     ),
                   ),
                 ),

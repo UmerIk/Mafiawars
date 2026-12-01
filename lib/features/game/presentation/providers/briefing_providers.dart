@@ -4,13 +4,9 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../data/logic/role_allocator.dart';
 import '../../domain/entities/game_room_entity.dart';
 
-// Screen-scoped dismissal is reset when the room returns to its lobby.
-final briefingDismissedProvider =
-    StateProvider.autoDispose.family<bool, String>((ref, session) => false);
-final briefingRevealedProvider =
-    StateProvider.autoDispose.family<bool, String>((ref, room) => false);
-final briefingSpeakerProvider =
-    StateProvider.autoDispose.family<bool?, String>((ref, room) => null);
+// Each toolbar opening starts on the private side of the card.
+final briefingDialogRoleSideProvider =
+    StateProvider.autoDispose.family<bool, String>((ref, room) => true);
 final briefingAudioBusyProvider =
     StateProvider.autoDispose.family<bool, String>((ref, room) => false);
 
