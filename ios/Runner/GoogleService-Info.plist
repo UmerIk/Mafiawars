@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CLIENT_ID</key>
+	<string>668432810028-hd3tearufe91rr5887ajbnsc6m3e4a8l.apps.googleusercontent.com</string>
+	<key>REVERSED_CLIENT_ID</key>
+	<string>com.googleusercontent.apps.668432810028-hd3tearufe91rr5887ajbnsc6m3e4a8l</string>
+	<key>ANDROID_CLIENT_ID</key>
+	<string>668432810028-muva4hjo4pjc083qqmk4dkbtanfv9le0.apps.googleusercontent.com</string>
+	<key>API_KEY</key>
+	<string>AIzaSyANFo2Jdw_7Xuq6ahYmMiOH2IQI8GzRXHM</string>
+	<key>GCM_SENDER_ID</key>
+	<string>668432810028</string>
+	<key>PLIST_VERSION</key>
+	<string>1</string>
+	<key>BUNDLE_ID</key>
+	<string>com.devruptors.mafiawars</string>
+	<key>PROJECT_ID</key>
+	<string>mafiawars-496c7</string>
+	<key>STORAGE_BUCKET</key>
+	<string>mafiawars-496c7.firebasestorage.app</string>
+	<key>IS_ADS_ENABLED</key>
+	<false></false>
+	<key>IS_ANALYTICS_ENABLED</key>
+	<false></false>
+	<key>IS_APPINVITE_ENABLED</key>
+	<true></true>
+	<key>IS_GCM_ENABLED</key>
+	<true></true>
+	<key>IS_SIGNIN_ENABLED</key>
+	<true></true>
+	<key>GOOGLE_APP_ID</key>
+	<string>1:668432810028:ios:277091a4db76afebb7d189</string>
+</dict>
+</plist>
