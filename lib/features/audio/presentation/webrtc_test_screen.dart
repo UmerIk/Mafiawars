@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:google_fonts/google_fonts.dart';
 
+import '../../../core/widgets/design/app_icon.dart';
 import '../../game/domain/entities/game_room_entity.dart';
 import '../../game/presentation/widgets/floating_audio_controls.dart';
 import '../../game/presentation/widgets/google_meet_player_card.dart';
@@ -64,7 +65,7 @@ class _WebRtcTestScreenState extends ConsumerState<WebRtcTestScreen> {
         title: Text('WEBRTC AUDIO TEST',
             style: GoogleFonts.cinzel(fontWeight: FontWeight.bold)),
         leading: IconButton(
-          icon: const Icon(Icons.arrow_back),
+          icon: const AppIcon(AppGlyph.back),
           onPressed: () async {
             await ref.read(liveKitAudioServiceProvider).disconnect();
             if (context.mounted) {
@@ -93,9 +94,11 @@ class _WebRtcTestScreenState extends ConsumerState<WebRtcTestScreen> {
                   ),
                   child: Row(
                     children: [
-                      Icon(
-                        isConnected ? Icons.wifi : Icons.wifi_protected_setup,
-                        color: isConnected ? Colors.greenAccent : Colors.orangeAccent,
+                      AppIcon(
+                        isConnected ? AppGlyph.confirm : AppGlyph.refresh,
+                        color: isConnected
+                            ? Colors.greenAccent
+                            : Colors.orangeAccent,
                         size: 28,
                       ),
                       const SizedBox(width: 16),

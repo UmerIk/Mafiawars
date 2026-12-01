@@ -1,11 +1,69 @@
 import 'dart:async';
 import 'package:cloud_functions/cloud_functions.dart';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:livekit_client/livekit_client.dart';
-import 'package:permission_handler/permission_handler.dart';
+
+class MicrophonePermissionDenied implements Exception {
+  const MicrophonePermissionDenied();
+}
+
+class RoomVoiceDisconnected implements Exception {
+  const RoomVoiceDisconnected();
+}
+
+class GhostVoiceUnavailable implements Exception {
+  const GhostVoiceUnavailable();
+}
+
+class MicrophoneUpdateFailed implements Exception {
+  const MicrophoneUpdateFailed();
+}
+
+/// Explain which part of voice setup failed without displaying credentials.
+String roomAudioErrorMessage(Object error) => switch (error) {
+      MicrophonePermissionDenied() =>
+        'Allow microphone access and tap the mic to try again.',
+      FirebaseFunctionsException(code: 'not-found' || 'unimplemented') =>
+        'The room voice service was not found. Check the Firebase deployment.',
+      FirebaseFunctionsException(code: 'unauthenticated') =>
+        'Sign in again to connect to room voice.',
+      FirebaseFunctionsException(code: 'permission-denied') =>
+        'The voice service denied access to this room.',
+      FirebaseFunctionsException(code: 'unavailable' || 'deadline-exceeded') =>
+        'The voice service is unreachable. Check your connection and retry.',
+      FirebaseFunctionsException() =>
+        'The voice service could not issue a room token.',
+      GhostVoiceUnavailable() =>
+        'Ghost voice requires the updated voice server.',
+      FormatException() => 'The voice service returned an invalid room token.',
+      ConnectException() ||
+      RoomVoiceDisconnected() ||
+      UnexpectedConnectionState() =>
+        'Could not connect to the voice server. Tap the mic to retry.',
+      TrackPublishException() =>
+        'The voice server rejected the microphone. Tap the mic to retry.',
+      TrackCreateException() ||
+      MicrophoneUpdateFailed() =>
+        'Could not start or update the microphone. Check access and retry.',
+      MissingPluginException() =>
+        'Voice support is missing from this build. Install the latest app build.',
+      PlatformException(code: 'permission_denied' || 'NotAllowedError') =>
+        'Allow microphone access and tap the mic to try again.',
+      PlatformException() =>
+        'The device could not open the microphone. Check the input and retry.',
+      _ =>
+        'Microphone setup failed (${error.runtimeType}). Tap the mic to retry.',
+    };
 
 class LiveKitAudioService {
+  LiveKitAudioService({bool ghost = false}) : _ghost = ghost;
+
+  final bool _ghost;
+  bool _disposed = false;
   Room? _room;
+  Future<void>? _pendingJoin;
+  String? _joinedRoomId;
 
   final StreamController<Set<String>> _activeSpeakersController =
       StreamController<Set<String>>.broadcast();
@@ -16,72 +74,150 @@ class LiveKitAudioService {
 
   bool _isMuted = false;
   bool _isConnected = false;
-  bool _isSpeakerphoneOn = true;
+  bool _outputMuted = false;
+  EventsListener<RoomEvent>? _trackListener;
+  final Set<RemoteAudioTrack> _silencedTracks = {};
   final Set<String> _activeSpeakerIds = {};
 
-  Stream<Set<String>> get activeSpeakersStream => _activeSpeakersController.stream;
+  Stream<Set<String>> get activeSpeakersStream =>
+      _activeSpeakersController.stream;
   Stream<bool> get isMutedStream => _isMutedController.stream;
   Stream<bool> get isConnectedStream => _isConnectedController.stream;
 
   bool get isMuted => _isMuted;
   bool get isConnected => _isConnected;
-  bool get isSpeakerphoneOn => _isSpeakerphoneOn;
+  bool get isOutputMuted => _outputMuted;
   Set<String> get activeSpeakerIds => Set.unmodifiable(_activeSpeakerIds);
 
-  Future<void> joinRoomAudio(String roomId) async {
+  Future<void> joinRoomAudio(String roomId,
+      {bool enableMicrophone = true}) async {
+    // Automatic join and a tap on the mic can arrive together.
+    if (_disposed) return;
+    final pending = _pendingJoin;
+    if (pending != null) await pending;
+    if (_disposed) return;
+    if (_isConnected && _joinedRoomId == roomId) return;
+
+    final join = _joinRoomAudio(roomId, enableMicrophone: enableMicrophone);
+    _pendingJoin = join;
+    try {
+      await join;
+    } finally {
+      if (identical(_pendingJoin, join)) _pendingJoin = null;
+    }
+  }
+
+  Future<void> _joinRoomAudio(String roomId,
+      {required bool enableMicrophone}) async {
     try {
       final callable =
           FirebaseFunctions.instance.httpsCallable('generateLiveKitToken');
-      final response = await callable.call({'roomId': roomId});
+      final response = await callable.call({
+        'roomId': roomId,
+        if (_ghost) 'channel': 'ghost',
+      });
+      if (_disposed) return;
 
-      final String token = response.data['token'];
-      final String livekitUrl = response.data['url'];
-
-      await connect(url: livekitUrl, token: token);
-    } catch (e) {
-      debugPrint('Error joining room audio via Cloud Function: $e');
+      final data = response.data;
+      // An older deployed function could ignore channel and mint a main token.
+      if (_ghost && (data is! Map || data['channel'] != 'ghost')) {
+        throw const GhostVoiceUnavailable();
+      }
+      if (data case {'token': final String token, 'url': final String url}
+          when token.isNotEmpty && url.isNotEmpty) {
+        try {
+          await connect(
+              url: url, token: token, enableMicrophone: enableMicrophone);
+        } finally {
+          if (_isConnected) _joinedRoomId = roomId;
+        }
+      } else {
+        throw const FormatException('Expected a LiveKit URL and token.');
+      }
+    } catch (error, stack) {
+      // Log the stage and type. SDK errors can contain connection details.
+      final code =
+          error is FirebaseFunctionsException ? ' (${error.code})' : '';
+      final nativeMethod =
+          error is MissingPluginException ? ' (${error.message})' : '';
+      debugPrint(
+          'Room voice setup failed: ${error.runtimeType}$code$nativeMethod\n$stack');
       rethrow;
     }
   }
 
-  Future<void> connect({required String url, required String token}) async {
-    if (_isConnected) {
+  Future<void> connect({
+    required String url,
+    required String token,
+    bool enableMicrophone = true,
+  }) async {
+    if (_disposed) return;
+    if (_room != null) {
       await disconnect();
     }
 
     try {
-      // Request runtime microphone permission
-      final status = await Permission.microphone.request();
-      if (!status.isGranted) {
-        debugPrint('Microphone permission denied by user.');
-        throw Exception('Microphone permission is required for WebRTC voice communication.');
-      }
-
       const roomOptions = RoomOptions(
         defaultAudioPublishOptions: AudioPublishOptions(
           audioBitrate: 32000,
         ),
       );
 
-      _room = Room(roomOptions: roomOptions);
+      if (_disposed) return;
+      final room = Room(roomOptions: roomOptions);
+      _room = room;
       _setUpRoomListeners();
 
-      await _room!.connect(url, token);
-      await _room!.localParticipant?.setMicrophoneEnabled(true);
-
-      _isConnected = true;
-      if (!_isConnectedController.isClosed) {
-        _isConnectedController.add(true);
+      await room.connect(url, token);
+      if (_disposed || !identical(_room, room)) {
+        await room.disconnect();
+        return;
       }
-    } catch (e) {
-      debugPrint('LiveKit Connection Error: $e');
+      await setOutputMuted(_outputMuted);
+    } catch (_) {
       await disconnect();
       rethrow;
+    }
+
+    // Keep incoming audio connected if microphone permission or capture fails.
+    _setMuted(true);
+    try {
+      if (enableMicrophone) await setMicrophoneEnabled(true);
+    } finally {
+      _setConnected(_room?.connectionState == ConnectionState.connected);
     }
   }
 
   void _setUpRoomListeners() {
     if (_room == null) return;
+
+    // A subscription can arrive after the user has muted the room.
+    final room = _room!;
+    _trackListener = room.createListener()
+      ..on<TrackSubscribedEvent>((event) {
+        final track = event.track;
+        if (track is! RemoteAudioTrack) return;
+        // LiveKit enables the track as it starts just after emitting this event.
+        Timer.run(() {
+          if (_room != room ||
+              !_outputMuted ||
+              !identical(event.publication.track, track)) return;
+          try {
+            _silenceTrack(track);
+          } catch (error, stack) {
+            debugPrint('Could not mute new room audio: $error\n$stack');
+          }
+        });
+      })
+      ..on<TrackUnsubscribedEvent>((event) {
+        _silencedTracks.remove(event.track);
+      })
+      ..on<RoomDisconnectedEvent>((_) {
+        if (identical(_room, room)) _setConnected(false);
+      })
+      ..on<RoomReconnectedEvent>((_) {
+        if (identical(_room, room)) _setConnected(true);
+      });
 
     // Listen to room events for active speakers & disconnection
     _room!.addListener(() {
@@ -96,55 +232,92 @@ class LiveKitAudioService {
     });
   }
 
-  Future<void> toggleMicrophone() async {
-    await toggleMute();
-  }
-
-  Future<void> toggleMute() async {
-    if (_room == null || _room!.localParticipant == null) return;
-    try {
-      _isMuted = !_isMuted;
-      await _room!.localParticipant!.setMicrophoneEnabled(!_isMuted);
-      if (!_isMutedController.isClosed) {
-        _isMutedController.add(_isMuted);
-      }
-    } catch (e) {
-      debugPrint('Error toggling microphone: $e');
-    }
-  }
+  Future<void> toggleMicrophone() => setMicrophoneEnabled(_isMuted);
 
   Future<void> setMicrophoneEnabled(bool enabled) async {
-    if (_room == null || _room!.localParticipant == null) return;
+    final room = _room;
+    final participant = room?.localParticipant;
+    if (room?.connectionState != ConnectionState.connected ||
+        participant == null) {
+      _setConnected(false);
+      throw const RoomVoiceDisconnected();
+    }
+
     try {
-      _isMuted = !enabled;
-      await _room!.localParticipant!.setMicrophoneEnabled(enabled);
-      if (!_isMutedController.isClosed) {
-        _isMutedController.add(_isMuted);
+      // WebRTC requests capture permission itself, including on Android.
+      // A separate plugin call here can block WebRTC before capture starts.
+      final publication = await participant.setMicrophoneEnabled(enabled);
+      if (enabled && publication == null) throw const MicrophoneUpdateFailed();
+      _setMuted(!enabled);
+    } on PlatformException {
+      rethrow;
+    } on MissingPluginException catch (error) {
+      debugPrint('Microphone capture plugin missing: ${error.message}');
+      rethrow;
+    } on TrackCreateException {
+      rethrow;
+    } on TrackPublishException {
+      rethrow;
+    } on UnexpectedConnectionState {
+      _setConnected(false);
+      throw const RoomVoiceDisconnected();
+    } catch (error, stack) {
+      if (error is String &&
+          error.startsWith('Unable to getUserMedia:') &&
+          error.contains('NotAllowedError')) {
+        throw const MicrophonePermissionDenied();
       }
-    } catch (e) {
-      debugPrint('Error setting microphone enabled: $e');
+      debugPrint('Microphone update failed: ${error.runtimeType}\n$stack');
+      throw const MicrophoneUpdateFailed();
     }
   }
 
-  Future<void> setSpeakerphoneEnabled(bool enabled) async {
-    try {
-      _isSpeakerphoneOn = enabled;
-      // livekit_client handles audio output routing automatically
-    } catch (e) {
-      debugPrint('Error setting speakerphone: $e');
+  void _setMuted(bool muted) {
+    _isMuted = muted;
+    if (!_isMutedController.isClosed) _isMutedController.add(muted);
+  }
+
+  void _setConnected(bool connected) {
+    _isConnected = connected;
+    if (!_isConnectedController.isClosed) _isConnectedController.add(connected);
+  }
+
+  /// Disable playback locally while keeping the remote subscriptions and mic.
+  Future<void> setOutputMuted(bool muted) async {
+    _outputMuted = muted;
+    if (muted) {
+      for (final participant
+          in _room?.remoteParticipants.values ?? const <RemoteParticipant>[]) {
+        for (final publication in participant.audioTrackPublications) {
+          final track = publication.track;
+          if (track != null) _silenceTrack(track);
+        }
+      }
+    } else {
+      // Restore only tracks this control silenced.
+      for (final track in _silencedTracks.toList()) {
+        track.mediaStreamTrack.enabled = true;
+        _silencedTracks.remove(track);
+      }
     }
   }
 
-  Future<void> toggleSpeakerphone() async {
-    await setSpeakerphoneEnabled(!_isSpeakerphoneOn);
+  void _silenceTrack(RemoteAudioTrack track) {
+    if (!track.mediaStreamTrack.enabled) return;
+    track.mediaStreamTrack.enabled = false;
+    _silencedTracks.add(track);
   }
 
   Future<void> disconnect() async {
     try {
+      await _trackListener?.dispose();
+      _trackListener = null;
       await _room?.disconnect();
+      _silencedTracks.clear();
       _room = null;
+      _joinedRoomId = null;
       _activeSpeakerIds.clear();
-      _isConnected = false;
+      _setConnected(false);
       _isMuted = false;
 
       if (!_activeSpeakersController.isClosed) {
@@ -153,15 +326,13 @@ class LiveKitAudioService {
       if (!_isMutedController.isClosed) {
         _isMutedController.add(false);
       }
-      if (!_isConnectedController.isClosed) {
-        _isConnectedController.add(false);
-      }
     } catch (e) {
       debugPrint('Error disconnecting LiveKit room: $e');
     }
   }
 
   void dispose() {
+    _disposed = true;
     disconnect();
     if (!_activeSpeakersController.isClosed) _activeSpeakersController.close();
     if (!_isMutedController.isClosed) _isMutedController.close();
