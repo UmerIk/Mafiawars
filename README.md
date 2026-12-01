@@ -46,8 +46,10 @@ Profile dialogs read games played, Mafia wins, Citizen wins, and win rate from F
 2. Run `flutter pub get`.
 3. Configure Firebase for the intended environment. Android configuration exists at `android/app/google-services.json` (another copy exists at the root); iOS configuration exists at `ios/Runner/GoogleService-Info.plist`. Startup initializes Firebase with `lib/firebase_options.dart`; verify that these files target the intended project and bundle ID.
 4. For online features, configure Google Firebase Authentication and the [iOS Apple provider](docs/AUTH_AND_DASHBOARD.md#ios-apple-sign-in-setup-and-verification), provide Firestore rules and indexes, and deploy or locate the `generateLiveKitToken` callable function. Its contract is documented in [Architecture](docs/ARCHITECTURE.md). Keep LiveKit signing credentials on the backend.
-5. Android specifies compile SDK 36 and minimum SDK 24. Install the corresponding Android toolchain. Apple targets require Xcode/CocoaPods, Firebase configuration, and microphone permissions. Existing local Podfiles/config changes require their own review.
+5. Android specifies compile SDK 36 and minimum SDK 24. Install the corresponding Android toolchain. iOS requires version 15.0 or later, matching the minimum supported by the installed Xcode 27.2 SDK. Apple targets require Xcode/CocoaPods, Firebase configuration, and microphone permissions.
 6. Run `flutter devices`, then `flutter run -d <device-id>`.
+
+iOS uses Flutter's Swift Package Manager integration, with CocoaPods for the WebRTC and LiveKit plugins, and Flutter's UIScene lifecycle integration.
 
 There is no environment/flavor switch or Firebase emulator bootstrap in the app. Online calls use the configured Firebase project. Local in-person routes bypass the sign-in redirect, but startup still attempts Firebase initialization.
 

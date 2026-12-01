@@ -3,9 +3,9 @@
 <plist version="1.0">
 <dict>
 	<key>CLIENT_ID</key>
-	<string>668432810028-hd3tearufe91rr5887ajbnsc6m3e4a8l.apps.googleusercontent.com</string>
+	<string>668432810028-5b9520fjig0j0jh6pkrojuo01hcdq27o.apps.googleusercontent.com</string>
 	<key>REVERSED_CLIENT_ID</key>
-	<string>com.googleusercontent.apps.668432810028-hd3tearufe91rr5887ajbnsc6m3e4a8l</string>
+	<string>com.googleusercontent.apps.668432810028-5b9520fjig0j0jh6pkrojuo01hcdq27o</string>
 	<key>ANDROID_CLIENT_ID</key>
 	<string>668432810028-muva4hjo4pjc083qqmk4dkbtanfv9le0.apps.googleusercontent.com</string>
 	<key>API_KEY</key>
@@ -15,7 +15,7 @@
 	<key>PLIST_VERSION</key>
 	<string>1</string>
 	<key>BUNDLE_ID</key>
-	<string>com.devruptors.mafiawars</string>
+	<string>com.devruptorss.mafiawars</string>
 	<key>PROJECT_ID</key>
 	<string>mafiawars-496c7</string>
 	<key>STORAGE_BUCKET</key>
@@ -31,6 +31,6 @@
 	<key>IS_SIGNIN_ENABLED</key>
 	<true></true>
 	<key>GOOGLE_APP_ID</key>
-	<string>1:668432810028:ios:277091a4db76afebb7d189</string>
+	<string>1:668432810028:ios:b53b3d1bdffbd861b7d189</string>
 </dict>
 </plist>

@@ -56,15 +56,14 @@ class DefaultFirebaseOptions {
     projectId: 'mafiawars-496c7',
     storageBucket: 'mafiawars-496c7.firebasestorage.app',
   );
-
   static const FirebaseOptions ios = FirebaseOptions(
     apiKey: 'AIzaSyANFo2Jdw_7Xuq6ahYmMiOH2IQI8GzRXHM',
-    appId: '1:668432810028:ios:277091a4db76afebb7d189',
+    appId: '1:668432810028:ios:b53b3d1bdffbd861b7d189',
     messagingSenderId: '668432810028',
     projectId: 'mafiawars-496c7',
     storageBucket: 'mafiawars-496c7.firebasestorage.app',
     androidClientId: '668432810028-muva4hjo4pjc083qqmk4dkbtanfv9le0.apps.googleusercontent.com',
-    iosClientId: '668432810028-hd3tearufe91rr5887ajbnsc6m3e4a8l.apps.googleusercontent.com',
-    iosBundleId: 'com.devruptors.mafiawars',
+    iosClientId: '668432810028-5b9520fjig0j0jh6pkrojuo01hcdq27o.apps.googleusercontent.com',
+    iosBundleId: 'com.devruptorss.mafiawars',
   );
 }

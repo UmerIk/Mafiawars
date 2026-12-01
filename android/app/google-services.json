@@ -37,6 +37,13 @@
             {
               "client_id": "668432810028-43n21tltjsl26ducg41ja148qp94oen0.apps.googleusercontent.com",
               "client_type": 3
+            },
+            {
+              "client_id": "668432810028-hd3tearufe91rr5887ajbnsc6m3e4a8l.apps.googleusercontent.com",
+              "client_type": 2,
+              "ios_info": {
+                "bundle_id": "com.devruptors.mafiawars"
+              }
             }
           ]
         }
