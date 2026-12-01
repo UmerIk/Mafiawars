@@ -24,11 +24,18 @@ class AuthController extends StateNotifier<AsyncValue<void>> {
   AuthController(this._authRepository, this._ref)
       : super(const AsyncValue.data(null));
 
-  Future<UserEntity?> signInWithGoogle() async {
+  Future<UserEntity?> signInWithGoogle() =>
+      _signIn(_authRepository.signInWithGoogle, 'Google');
+
+  Future<UserEntity?> signInWithApple() =>
+      _signIn(_authRepository.signInWithApple, 'Apple');
+
+  Future<UserEntity?> _signIn(
+      Future<UserEntity?> Function() authenticate, String provider) async {
     if (state.isLoading) return null;
     state = const AsyncValue.loading();
     try {
-      final profile = await _authRepository.signInWithGoogle();
+      final profile = await authenticate();
       if (profile != null) {
         _ref.read(profileSetupPendingProvider.notifier).state = false;
         // Linking updates the account without firing an auth-state change.
@@ -39,7 +46,8 @@ class AuthController extends StateNotifier<AsyncValue<void>> {
     } catch (error, stackTrace) {
       if (error
           case FirebaseAuthException(
-                code: 'popup-closed-by-user' ||
+                code: 'canceled' ||
+                    'popup-closed-by-user' ||
                     'cancelled-popup-request' ||
                     'web-context-canceled'
               ) ||
@@ -49,7 +57,7 @@ class AuthController extends StateNotifier<AsyncValue<void>> {
         state = const AsyncValue.data(null);
         return null;
       }
-      developer.log('Google sign-in or profile restoration failed',
+      developer.log('$provider sign-in or profile restoration failed',
           name: 'Authentication', error: error, stackTrace: stackTrace);
       state = AsyncValue.error(error, stackTrace);
       return null;

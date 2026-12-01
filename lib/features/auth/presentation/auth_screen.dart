@@ -1,4 +1,5 @@
 import 'dart:math' as math;
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -15,32 +16,18 @@ import 'google_sign_in_feedback.dart';
 class AuthScreen extends ConsumerWidget {
   const AuthScreen({super.key});
 
-  Future<void> _signIn(BuildContext context, WidgetRef ref) async {
-    final profile =
-        await ref.read(authControllerProvider.notifier).signInWithGoogle();
+  Future<void> _signIn(BuildContext context, WidgetRef ref,
+      {bool withApple = false}) async {
+    final controller = ref.read(authControllerProvider.notifier);
+    final profile = await (withApple
+        ? controller.signInWithApple()
+        : controller.signInWithGoogle());
     if (!context.mounted || profile == null) return;
     if (hasCompletedProfile(profile)) {
       context.go('/lobby');
     } else {
       context.go('/profile_setup', extra: profile);
     }
-  }
-
-  /*
-  // Apple Sign-In code is commented out until Apple Sign-In is enabled for production.
-  Future<void> _signInWithApple(BuildContext context, WidgetRef ref) async {
-    // Apple sign-in implementation goes here
-  }
-  */
-
-  // Testing-only fallback for Apple Sign-In button press
-  Future<void> _signInAnonymouslyForTesting(
-      BuildContext context, WidgetRef ref) async {
-    await ref
-        .read(authControllerProvider.notifier)
-        .signInAnonymously(displayName: 'Test Agent');
-    if (!context.mounted) return;
-    context.go('/lobby');
   }
 
   @override
@@ -88,22 +75,25 @@ class AuthScreen extends ConsumerWidget {
                               onPressed: auth.isLoading
                                   ? null
                                   : () => _signIn(context, ref)),
-                          const SizedBox(height: 10),
-                          AppButton(
-                              text: 'Sign In With Apple',
-                              variant: AppButtonVariant.secondary,
-                              leading: const AppIcon(AppGlyph.apple,
-                                  color: AppColors.figmaWhite, size: 23),
-                              height: buttonHeight,
-                              isFullWidth: true,
-                              onPressed: auth.isLoading
-                                  ? null
-                                  : () => _signInAnonymouslyForTesting(
-                                      context, ref)),
+                          if (!kIsWeb &&
+                              defaultTargetPlatform == TargetPlatform.iOS) ...[
+                            const SizedBox(height: 10),
+                            AppButton(
+                                text: 'Sign In With Apple',
+                                variant: AppButtonVariant.secondary,
+                                leading: const AppIcon(AppGlyph.apple,
+                                    color: AppColors.figmaWhite, size: 23),
+                                height: buttonHeight,
+                                isFullWidth: true,
+                                onPressed: auth.isLoading
+                                    ? null
+                                    : () =>
+                                        _signIn(context, ref, withApple: true)),
+                          ],
                           if (auth.hasError)
                             Padding(
                                 padding: const EdgeInsets.only(top: 8),
-                                child: Text(googleSignInFeedback(auth.error),
+                                child: Text(authSignInFeedback(auth.error),
                                     style: AppTypography.uiCaption
                                         .copyWith(color: AppColors.error))),
                         ])),

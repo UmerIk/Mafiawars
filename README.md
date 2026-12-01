@@ -9,7 +9,7 @@ The current priority is implementing the new Figma UI. First, use this documenta
 ## Documentation
 
 - [Gameplay components](docs/GAMEPLAY_COMPONENTS.md) covers the two-sided Agent Briefing, the Agent Briefing toolbar icon, the Snitch’s private Mafia roster, night action panels, final-vote counts, chat permissions, the Elimination Decision dialog, and the Mafia and Civilians winning screens.
-- [Authentication and dashboard](docs/AUTH_AND_DASHBOARD.md) covers Google accounts, guest linking, shared glass overlays, and chat refresh.
+- [Authentication and dashboard](docs/AUTH_AND_DASHBOARD.md) covers Google accounts, iOS-only Apple sign-in and its release configuration, guest linking, shared glass overlays, and chat refresh.
 - [Room membership and Agent Network](docs/ROOMS_AND_RELATIONSHIPS.md) covers dashboard departures, invite switching, live Agents Network status, and Firestore rollout.
 - [Admin and Agent lobbies](docs/ROOM_LOBBIES.md) covers the Figma layouts, top spacing, microphone behavior, and manual readiness.
 - [Figma icons](docs/FIGMA_ICONS.md) covers the launcher icon, shared asset catalog, and Flutter widget preview.
@@ -44,8 +44,8 @@ Profile dialogs read games played, Mafia wins, Citizen wins, and win rate from F
 
 1. Install Flutter with Dart compatible with `pubspec.yaml` and its dependencies. Flutter 3.44.8 / Dart 3.12.2 passed the original 32-test baseline with `google_fonts` 6.3.3. This font dependency requires at least Flutter 3.35 / Dart 3.9; an exact Flutter version is not pinned.
 2. Run `flutter pub get`.
-3. Configure Firebase for the intended environment. Android configuration exists at `android/app/google-services.json` (another copy exists at the root); verify the intended project. No Apple `GoogleService-Info.plist` or generated `firebase_options.dart` is present. Startup calls `Firebase.initializeApp()` without explicit options.
-4. For online features, configure Google Firebase Authentication, provide Firestore rules and indexes, and deploy or locate the `generateLiveKitToken` callable function. Its contract is documented in [Architecture](docs/ARCHITECTURE.md). Keep LiveKit signing credentials on the backend.
+3. Configure Firebase for the intended environment. Android configuration exists at `android/app/google-services.json` (another copy exists at the root); iOS configuration exists at `ios/Runner/GoogleService-Info.plist`. Startup initializes Firebase with `lib/firebase_options.dart`; verify that these files target the intended project and bundle ID.
+4. For online features, configure Google Firebase Authentication and the [iOS Apple provider](docs/AUTH_AND_DASHBOARD.md#ios-apple-sign-in-setup-and-verification), provide Firestore rules and indexes, and deploy or locate the `generateLiveKitToken` callable function. Its contract is documented in [Architecture](docs/ARCHITECTURE.md). Keep LiveKit signing credentials on the backend.
 5. Android specifies compile SDK 36 and minimum SDK 24. Install the corresponding Android toolchain. Apple targets require Xcode/CocoaPods, Firebase configuration, and microphone permissions. Existing local Podfiles/config changes require their own review.
 6. Run `flutter devices`, then `flutter run -d <device-id>`.
 

@@ -98,6 +98,28 @@ class AuthRepositoryImpl implements AuthRepository {
   }
 
   @override
+  Future<UserEntity?> signInWithApple() async {
+    if (kIsWeb || defaultTargetPlatform != TargetPlatform.iOS) {
+      throw fb_auth.FirebaseAuthException(code: 'unsupported-platform');
+    }
+    final auth = _firebaseAuth;
+    final guest = auth.currentUser;
+    final provider = fb_auth.AppleAuthProvider()
+      ..addScope('name')
+      ..addScope('email');
+    // FlutterFire presents Apple's native sheet and handles the nonce, token
+    // exchange, and first-authorization full name securely in the iOS SDK.
+    final result = guest?.isAnonymous == true
+        ? await guest!.linkWithProvider(provider)
+        : await auth.signInWithProvider(provider);
+    final user = result.user;
+    if (user == null) {
+      throw fb_auth.FirebaseAuthException(code: 'missing-authenticated-user');
+    }
+    return _loadOrCreateProfile(user);
+  }
+
+  @override
   Future<UserEntity> signInAnonymously({required String displayName}) async {
     final credential = await _firebaseAuth.signInAnonymously();
     final user = credential.user;

@@ -2,6 +2,8 @@
 import 'dart:async';
 import 'dart:io';
 import 'dart:ui' as ui;
+import 'package:firebase_auth/firebase_auth.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
@@ -40,6 +42,14 @@ class _Auth extends Fake implements AuthRepository {
       createdAt: DateTime(2026));
   bool failSave = false;
   int googleSignIns = 0;
+  int appleSignIns = 0;
+  Object? appleError;
+  @override
+  Future<UserEntity?> signInWithApple() async {
+    appleSignIns++;
+    if (appleError != null) throw appleError!;
+    return user;
+  }
   @override
   Future<UserEntity?> signInWithGoogle() async {
     googleSignIns++;
@@ -121,6 +131,9 @@ Future<GlobalKey> _pump(WidgetTester tester, Widget screen, _Auth auth,
   final boundary = GlobalKey();
   final router = GoRouter(initialLocation: '/', routes: [
     GoRoute(path: '/', builder: (_, __) => screen),
+    GoRoute(
+        path: '/profile_setup',
+        builder: (_, __) => const Scaffold(body: Text('Apple profile setup'))),
     GoRoute(
         path: '/lobby',
         builder: (_, __) => const Scaffold(body: Text('Saved dashboard'))),
@@ -204,6 +217,55 @@ void main() {
     expect(find.text('Saved dashboard'), findsOneWidget);
   });
 
+  testWidgets('Apple sign-in is visible only on iOS', (tester) async {
+    await _pump(tester, const AuthScreen(), _Auth());
+    expect(
+        find.text('Sign In With Apple'),
+        defaultTargetPlatform == TargetPlatform.iOS
+            ? findsOneWidget
+            : findsNothing);
+  }, variant: TargetPlatformVariant.all());
+
+  for (final completed in [true, false]) {
+    testWidgets('Apple routes a profile with setup complete=$completed',
+        (tester) async {
+      final auth = _Auth();
+      auth.user = auth.user.copyWith(profileSetupComplete: completed);
+      await _pump(tester, const AuthScreen(), auth, useRouter: true);
+      await tester.tap(find.text('Sign In With Apple'));
+      await tester.pumpAndSettle();
+      expect(auth.appleSignIns, 1);
+      expect(auth.googleSignIns, 0);
+      expect(find.text(completed ? 'Saved dashboard' : 'Apple profile setup'),
+          findsOneWidget);
+    }, variant: TargetPlatformVariant.only(TargetPlatform.iOS));
+  }
+
+  testWidgets('Apple cancellation stays on sign-in without an error',
+      (tester) async {
+    final auth = _Auth()..appleError = FirebaseAuthException(code: 'canceled');
+    await _pump(tester, const AuthScreen(), auth, useRouter: true);
+    await tester.tap(find.text('Sign In With Apple'));
+    await tester.pumpAndSettle();
+    expect(find.byType(AuthScreen), findsOneWidget);
+    expect(find.textContaining('Couldn’t'), findsNothing);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.iOS));
+
+  testWidgets('Apple network errors show feedback and allow a retry',
+      (tester) async {
+    final auth = _Auth()
+      ..appleError = FirebaseAuthException(code: 'network-request-failed');
+    await _pump(tester, const AuthScreen(), auth, useRouter: true);
+    await tester.tap(find.text('Sign In With Apple'));
+    await tester.pumpAndSettle();
+    expect(find.text('Check your connection and try signing in again.'),
+        findsOneWidget);
+    auth.appleError = null;
+    await tester.tap(find.text('Sign In With Apple'));
+    await tester.pumpAndSettle();
+    expect(find.text('Saved dashboard'), findsOneWidget);
+  }, variant: TargetPlatformVariant.only(TargetPlatform.iOS));
+
   testWidgets('active invites fill the route and provide a close action',
       (tester) async {
     await _pump(tester, const LobbyScreen(), _Auth());
@@ -277,12 +339,6 @@ void main() {
     expect(profile.winAsMafia, 2);
     expect(profile.winAsCitizen, 3);
     expect(profile.winRatio, '56%');
-  });
-
-  testWidgets('Apple sign in button signs in anonymously for testing',
-      (tester) async {
-    await _pump(tester, const AuthScreen(), _Auth());
-    expect(find.text('Sign In With Apple'), findsOneWidget);
   });
 
   testWidgets('Requests badge clears only when the pending list is viewed',
