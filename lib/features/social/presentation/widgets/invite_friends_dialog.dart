@@ -22,16 +22,14 @@ class InviteFriendsDialog extends ConsumerWidget {
 
   static Future<void> show(BuildContext context,
           {required String roomId, required String roomCode}) =>
-      showDialog<void>(
-          context: context,
-          builder: (_) => Dialog(
-              backgroundColor: Colors.transparent,
-              insetPadding: const EdgeInsets.all(24),
-              child: InviteFriendsDialog(roomId: roomId, roomCode: roomCode)));
+      AppDialog.show<void>(context,
+          builder: (_) =>
+              InviteFriendsDialog(roomId: roomId, roomCode: roomCode));
 
   Future<void> _invite(WidgetRef ref, String uid) async {
     final pending = ref.read(_pendingProvider(roomId));
-    if (pending.contains(uid) || ref.read(_sentProvider(roomId)).contains(uid)) {
+    if (pending.contains(uid) ||
+        ref.read(_sentProvider(roomId)).contains(uid)) {
       return;
     }
     ref.read(_pendingProvider(roomId).notifier).state = {...pending, uid};
@@ -70,6 +68,7 @@ class InviteFriendsDialog extends ConsumerWidget {
         height: math.min(750, MediaQuery.sizeOf(context).height * .8),
         child: AppSurface(
             radius: 24,
+            glass: true,
             padding: const EdgeInsets.all(24),
             child: Column(children: [
               const Text('Invite Friends', style: AppTypography.uiTitle),
@@ -79,8 +78,8 @@ class InviteFriendsDialog extends ConsumerWidget {
               const SizedBox(height: 28),
               AppTextField(
                   hintText: 'Search Codename',
-                  prefixIcon:
-                      const Icon(Icons.search, color: AppColors.figmaCyan),
+                  prefixIcon: const AppIcon(AppGlyph.search,
+                      color: AppColors.figmaCyan),
                   onChanged: (value) =>
                       ref.read(_queryProvider(roomId).notifier).state = value),
               const SizedBox(height: 28),
@@ -120,7 +119,7 @@ class InviteFriendsDialog extends ConsumerWidget {
                                   action: sent.contains(friend.uid)
                                       ? 'Invited'
                                       : 'Invite',
-                                  icon: Icons.mark_email_unread_outlined,
+                                  icon: AppGlyph.invite,
                                   busy: pending.contains(friend.uid),
                                   onAction: sent.contains(friend.uid) ||
                                           pending.contains(friend.uid)

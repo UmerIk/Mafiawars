@@ -16,21 +16,31 @@ class ChatsListScreen extends ConsumerWidget {
     final query = ref.watch(chatSearchProvider('inbox')).trim().toLowerCase();
     final uid = ref.watch(authRepositoryProvider).currentUser?.uid;
     return MafiaPage(
+        onVisible: (returning) {
+          if (returning || ref.read(friendsStreamProvider).hasError) {
+            ref.invalidate(friendsStreamProvider);
+          }
+          final failed = ref.read(inboxProvider).valueOrNull?.failedIds ?? [];
+          for (final id in failed) {
+            ref.invalidate(directMessagesProvider(id));
+          }
+        },
         scrollable: false,
-        padding: const EdgeInsets.fromLTRB(30, 76, 30, 30),
+        padding: const EdgeInsets.fromLTRB(30, 0, 30, 30),
         child: Column(children: [
           PageHeader(
               title: 'Messages',
               onBack: () =>
                   context.canPop() ? context.pop() : context.go('/lobby'),
               trailing: AppIconButton(
-                  icon: Icons.edit_square,
+                  icon: AppGlyph.compose,
                   label: 'New chat',
                   onPressed: () => context.push('/new_chat'))),
           const SizedBox(height: 10),
           AppTextField(
               hintText: 'Search',
-              prefixIcon: const Icon(Icons.search, color: AppColors.figmaCyan),
+              prefixIcon:
+                  const AppIcon(AppGlyph.search, color: AppColors.figmaCyan),
               onChanged: (value) =>
                   ref.read(chatSearchProvider('inbox').notifier).state = value),
           const SizedBox(height: 50),
@@ -41,9 +51,8 @@ class ChatsListScreen extends ConsumerWidget {
                   child: inbox.when(
                       loading: () =>
                           const Center(child: CircularProgressIndicator()),
-                      error: (_, __) => AsyncFeedback(
-                          message: 'Could not load messages.',
-                          onRetry: () => ref.invalidate(friendsStreamProvider)),
+                      error: (_, __) => const AsyncFeedback(
+                          message: 'Could not load messages.'),
                       data: (state) {
                         final rows = state.conversations
                             .where((row) =>
@@ -57,13 +66,8 @@ class ChatsListScreen extends ConsumerWidget {
                         return Column(children: [
                           if (state.loading) const LinearProgressIndicator(),
                           if (state.failedIds.isNotEmpty)
-                            AsyncFeedback(
-                                message: 'Some chats could not load.',
-                                onRetry: () {
-                                  for (final id in state.failedIds) {
-                                    ref.invalidate(directMessagesProvider(id));
-                                  }
-                                }),
+                            const AsyncFeedback(
+                                message: 'Some chats could not load.'),
                           Expanded(
                               child: rows.isEmpty
                                   ? AsyncFeedback(

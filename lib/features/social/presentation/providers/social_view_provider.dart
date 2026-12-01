@@ -1,5 +1,8 @@
 // Created by Hamza Ali on 2026-11-25.
 import 'dart:async';
+import 'dart:developer' as developer;
+
+import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../auth/domain/entities/user_entity.dart';
 import '../../domain/repositories/social_repository.dart';
@@ -25,13 +28,14 @@ class SocialViewState {
           bool? searching,
           List<UserEntity>? results,
           String? error,
+          bool clearError = false,
           Set<String>? sent}) =>
       SocialViewState(
           tab: tab ?? this.tab,
           query: query ?? this.query,
           searching: searching ?? this.searching,
           results: results ?? this.results,
-          error: error,
+          error: clearError ? null : error ?? this.error,
           sent: sent ?? this.sent);
 }
 
@@ -47,7 +51,10 @@ class SocialViewController extends StateNotifier<SocialViewState> {
     _debounce?.cancel();
     final generation = ++_generation;
     state = state.copyWith(
-        query: query, searching: query.trim().isNotEmpty, results: []);
+        query: query,
+        searching: query.trim().isNotEmpty,
+        results: [],
+        clearError: true);
     if (query.trim().isEmpty) return;
     _debounce = Timer(const Duration(milliseconds: 300), () async {
       try {
@@ -55,11 +62,23 @@ class SocialViewController extends StateNotifier<SocialViewState> {
         if (mounted && generation == _generation) {
           state = state.copyWith(searching: false, results: results);
         }
-      } catch (_) {
+      } catch (error, stackTrace) {
+        developer.log('Agent Network search failed',
+            name: 'AgentNetwork', error: error, stackTrace: stackTrace);
         if (mounted && generation == _generation) {
           state = state.copyWith(
               searching: false,
-              error: 'Couldn’t search agents. Please try again.');
+              error: switch (error) {
+                FirebaseException(code: 'permission-denied') =>
+                  'Agent search is blocked by the server’s access rules.',
+                FirebaseException(code: 'unauthenticated') =>
+                  'Sign in again to search for agents.',
+                FirebaseException(code: 'unavailable' || 'deadline-exceeded') =>
+                  'Agent search is offline. Check your connection and try again.',
+                FirebaseException(code: 'failed-precondition') =>
+                  'Agent search is unavailable because the server query could not run.',
+                _ => 'Couldn’t search agents. Please try again.',
+              });
         }
       }
     });

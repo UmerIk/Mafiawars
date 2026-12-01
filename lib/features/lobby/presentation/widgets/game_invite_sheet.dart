@@ -6,7 +6,9 @@ import '../../../../core/widgets/app_button.dart';
 import '../../../../core/widgets/design/app_sheet.dart';
 import '../../../../core/widgets/design/app_surface.dart';
 import '../../../game/presentation/providers/game_providers.dart';
+import '../../../game/domain/room_access_error.dart';
 import '../../../social/presentation/providers/social_providers.dart';
+import '../room_invite_join.dart';
 
 final _invitesProvider = StreamProvider.autoDispose<List<Map<String, dynamic>>>(
     (ref) => ref.watch(socialRepositoryProvider).getGameInvitesStream());
@@ -16,11 +18,8 @@ final _dismissedInvitesProvider =
 
 class GameInviteSheet extends ConsumerWidget {
   const GameInviteSheet({super.key});
-  static Future<void> show(BuildContext context) => showModalBottomSheet<void>(
-      context: context,
-      backgroundColor: Colors.transparent,
-      isScrollControlled: true,
-      builder: (_) => const GameInviteSheet());
+  static Future<void> show(BuildContext context) => AppSheet.show<void>(context,
+      fillParent: true, builder: (_) => const GameInviteSheet());
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final invites = ref.watch(_invitesProvider);
@@ -28,6 +27,7 @@ class GameInviteSheet extends ConsumerWidget {
     final game = ref.watch(gameControllerProvider);
     return AppSheet(
         title: 'Active invites',
+        fillParent: true,
         child: invites.when(
             data: (items) {
               final visible = items
@@ -78,13 +78,15 @@ class GameInviteSheet extends ConsumerWidget {
                                     onPressed: game.isLoading
                                         ? null
                                         : () async {
-                                            final room = await ref
-                                                .read(gameControllerProvider
-                                                    .notifier)
-                                                .joinRoomByCode(
-                                                    invite['roomCode']
-                                                            as String? ??
-                                                        '');
+                                            final room = await joinRoomInvite(
+                                              context,
+                                              ref,
+                                              code: invite['roomCode']
+                                                      as String? ??
+                                                  '',
+                                              roomId:
+                                                  invite['roomId'] as String?,
+                                            );
                                             if (!context.mounted) return;
                                             if (room != null) {
                                               final router =
@@ -96,10 +98,13 @@ class GameInviteSheet extends ConsumerWidget {
                                           })),
                           ]),
                           if (game.hasError)
-                            const Padding(
-                                padding: EdgeInsets.only(top: 10),
+                            Padding(
+                                padding: const EdgeInsets.only(top: 10),
                                 child: Text(
-                                    'Couldn’t join this room. Please try again.',
+                                    game.error is RoomAccessError
+                                        ? (game.error! as RoomAccessError)
+                                            .message
+                                        : 'Couldn’t join this room. Please try again.',
                                     style: AppTypography.uiCaption)),
                         ]));
                   });

@@ -4,6 +4,7 @@ import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter/foundation.dart';
 
 import '../../../auth/data/models/user_model.dart';
+import '../../../auth/domain/display_name_search.dart';
 import '../../../auth/domain/entities/user_entity.dart';
 import '../../../game/domain/entities/chat_message_entity.dart';
 import '../../../game/domain/entities/game_room_entity.dart';
@@ -105,27 +106,54 @@ class SocialRepositoryImpl implements SocialRepository {
 
   @override
   Future<List<UserEntity>> searchUsers(String query) async {
-    final trimmed = query.trim();
-    if (trimmed.isEmpty) return [];
+    final normalized = normalizeDisplayName(query);
+    if (normalized.isEmpty) return [];
 
-    final snapshot = await _firestore
-        .collection('users')
-        .where('displayName', isGreaterThanOrEqualTo: trimmed)
-        .where('displayName', isLessThanOrEqualTo: '$trimmed\zf8ff')
-        .limit(10)
-        .get();
-
+    const resultLimit = 10;
     final currentUid = _auth.currentUser?.uid;
-    return snapshot.docs
-        .map((doc) => UserModel.fromFirestore(doc))
-        .where((user) => user.uid != currentUid)
-        .toList();
+    final users = _firestore.collection('users');
+
+    Future<QuerySnapshot<Map<String, dynamic>>> findPrefix(
+      String field,
+      String prefix,
+    ) {
+      final start = users.orderBy(field).startAt([prefix]);
+      final end = displayNamePrefixEnd(prefix);
+      return (end == null ? start : start.endBefore([end]))
+          .limit(resultLimit)
+          .get();
+    }
+
+    final snapshots = await Future.wait([
+      findPrefix(UserModel.displayNameSearchField, normalized),
+      for (final prefix in legacyDisplayNamePrefixes(query))
+        findPrefix('displayName', prefix),
+    ], eagerError: true);
+
+    // Both indexes can return the same profile. Check the current name as older
+    // clients may have updated it without updating the lowercase search field.
+    final matches = <String, UserEntity>{};
+    for (final snapshot in snapshots) {
+      for (final doc in snapshot.docs) {
+        if (doc.id == currentUid || matches.containsKey(doc.id)) continue;
+        final name = doc.data()['displayName'];
+        if (name is! String ||
+            !normalizeDisplayName(name).startsWith(normalized)) {
+          continue;
+        }
+        matches[doc.id] = UserModel.fromFirestore(doc);
+        if (matches.length == resultLimit) return matches.values.toList();
+      }
+    }
+    return matches.values.toList();
   }
 
   @override
   Future<void> sendFriendRequest(UserEntity targetUser) async {
     final currentUid = _currentUserId;
-    if (currentUid.isEmpty) throw Exception('User not authenticated.');
+    if (targetUser.uid == currentUid) {
+      throw StateError('You cannot send yourself a friend request.');
+    }
 
     String senderName = 'Agent';
     String senderAvatar = '';
@@ -156,7 +184,15 @@ class SocialRepositoryImpl implements SocialRepository {
       createdAt: DateTime.now(),
     );
 
-    await requestRef.set(request.toFirestore());
+    final friendRef = _firestore.collection('users').doc(currentUid)
+        .collection('friends').doc(targetUser.uid);
+    await _firestore.runTransaction((transaction) async {
+      final friend = await transaction.get(friendRef);
+      if (friend.exists) throw StateError('You are already friends.');
+      final pending = await transaction.get(requestRef);
+      if (pending.data()?['status'] == FriendRequestStatus.pending.name) return;
+      transaction.set(requestRef, request.toFirestore());
+    });
   }
 
   @override
@@ -174,8 +210,6 @@ class SocialRepositoryImpl implements SocialRepository {
   Future<void> acceptFriendRequest(FriendRequestEntity request) async {
     final currentUid = _currentUserId;
 
-    final batch = _firestore.batch();
-
     // Add sender to current user's friends list
     final myFriendRef = _firestore
         .collection('users')
@@ -189,7 +223,6 @@ class SocialRepositoryImpl implements SocialRepository {
       avatarUrl: request.senderAvatarUrl,
       addedAt: DateTime.now(),
     );
-    batch.set(myFriendRef, myFriend.toFirestore());
 
     // Add current user to sender's friends list
     final currentUserDoc = await _firestore.collection('users').doc(currentUid).get();
@@ -207,7 +240,6 @@ class SocialRepositoryImpl implements SocialRepository {
       avatarUrl: currentUserModel.avatarUrl,
       addedAt: DateTime.now(),
     );
-    batch.set(senderFriendRef, senderFriend.toFirestore());
 
     // Remove pending request
     final requestRef = _firestore
@@ -215,9 +247,15 @@ class SocialRepositoryImpl implements SocialRepository {
         .doc(currentUid)
         .collection('friend_requests')
         .doc(request.senderId);
-    batch.delete(requestRef);
 
-    await batch.commit();
+
+    await _firestore.runTransaction((transaction) async {
+      final pending = await transaction.get(requestRef);
+      if (pending.data()?['status'] != FriendRequestStatus.pending.name) return;
+      transaction.set(myFriendRef, myFriend.toFirestore());
+      transaction.set(senderFriendRef, senderFriend.toFirestore());
+      transaction.delete(requestRef);
+    });
   }
 
   @override
@@ -341,17 +379,14 @@ class SocialRepositoryImpl implements SocialRepository {
 
   @override
   Future<void> updateUserPresence(String status) async {
-    try {
-      final uid = _auth.currentUser?.uid;
-      if (uid == null || uid.isEmpty) return;
+    final uid = _auth.currentUser?.uid;
+    if (uid == null || uid.isEmpty) return;
 
-      await _firestore.collection('users').doc(uid).set({
-        'status': status,
-        'lastActive': FieldValue.serverTimestamp(),
-      }, SetOptions(merge: true));
-    } catch (e) {
-      debugPrint('Error updating presence: $e');
-    }
+    // Presence is metadata for an existing profile.
+    await _firestore.collection('users').doc(uid).update({
+      'status': status,
+      'lastActive': FieldValue.serverTimestamp(),
+    });
   }
 
   @override

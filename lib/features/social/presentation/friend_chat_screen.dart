@@ -46,9 +46,14 @@ class _FriendChatScreenState extends ConsumerState<FriendChatScreen> {
     final send = ref.watch(directMessageSenderProvider(widget.friendUid));
     final uid = ref.watch(authRepositoryProvider).currentUser?.uid;
     return MafiaPage(
+        onVisible: (returning) {
+          final profile = chatUserProvider(widget.friendUid);
+          final conversation = directMessagesProvider(widget.friendUid);
+          if (returning || ref.read(profile).hasError) ref.invalidate(profile);
+          if (returning || ref.read(conversation).hasError) ref.invalidate(conversation);
+        },
         scrollable: false,
-        padding: EdgeInsets.fromLTRB(
-            20, MediaQuery.viewInsetsOf(context).bottom > 0 ? 12 : 76, 20, 20),
+        padding: const EdgeInsets.fromLTRB(20, 0, 20, 20),
         child: Column(children: [
           Padding(
               padding: const EdgeInsets.symmetric(horizontal: 10),
@@ -64,19 +69,14 @@ class _FriendChatScreenState extends ConsumerState<FriendChatScreen> {
                               friend.valueOrNull != null
                           : null))),
           if (friend.hasError)
-            TextButton(
-                onPressed: () =>
-                    ref.invalidate(chatUserProvider(widget.friendUid)),
-                child: const Text('Profile unavailable · Retry')),
+            const Text('Profile unavailable', style: AppTypography.uiCaption),
           const SizedBox(height: 28),
           Expanded(
               child: messages.when(
                   loading: () =>
                       const Center(child: CircularProgressIndicator()),
-                  error: (_, __) => AsyncFeedback(
-                      message: 'Could not load this conversation.',
-                      onRetry: () => ref.invalidate(
-                          directMessagesProvider(widget.friendUid))),
+                  error: (_, __) => const AsyncFeedback(
+                      message: 'Could not load this conversation.'),
                   data: (data) {
                     if (data.isEmpty) {
                       return const AsyncFeedback(
@@ -139,7 +139,7 @@ class _FriendChatScreenState extends ConsumerState<FriendChatScreen> {
                   : IconButton(
                       tooltip: 'Send message',
                       onPressed: _send,
-                      icon: const Icon(Icons.send_rounded,
+                      icon: const AppIcon(AppGlyph.send,
                           color: AppColors.figmaPink)))
         ]));
   }

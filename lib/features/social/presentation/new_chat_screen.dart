@@ -14,8 +14,13 @@ class NewChatScreen extends ConsumerWidget {
     final query = ref.watch(chatSearchProvider('new')).trim().toLowerCase();
     final friends = ref.watch(friendsStreamProvider);
     return MafiaPage(
+        onVisible: (returning) {
+          if (returning || ref.read(friendsStreamProvider).hasError) {
+            ref.invalidate(friendsStreamProvider);
+          }
+        },
         scrollable: false,
-        padding: const EdgeInsets.fromLTRB(30, 76, 30, 30),
+        padding: const EdgeInsets.fromLTRB(30, 0, 30, 30),
         child: Column(children: [
           PageHeader(
               onBack: () =>
@@ -23,7 +28,8 @@ class NewChatScreen extends ConsumerWidget {
           const SizedBox(height: 10),
           AppTextField(
               hintText: 'Search Codename',
-              prefixIcon: const Icon(Icons.search, color: AppColors.figmaCyan),
+              prefixIcon:
+                  const AppIcon(AppGlyph.search, color: AppColors.figmaCyan),
               onChanged: (value) =>
                   ref.read(chatSearchProvider('new').notifier).state = value),
           const SizedBox(height: 50),
@@ -31,9 +37,8 @@ class NewChatScreen extends ConsumerWidget {
               child: friends.when(
                   loading: () =>
                       const Center(child: CircularProgressIndicator()),
-                  error: (_, __) => AsyncFeedback(
-                      message: 'Could not load your agents.',
-                      onRetry: () => ref.invalidate(friendsStreamProvider)),
+                  error: (_, __) => const AsyncFeedback(
+                      message: 'Could not load your agents.'),
                   data: (friends) {
                     final matches = friends
                         .where((friend) =>
