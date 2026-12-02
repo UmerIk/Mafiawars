@@ -28,6 +28,8 @@
 	<false/>
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
+	<key>NSCameraUsageDescription</key>
+	<string>Mafia Wars uses voice chat only and does not access your camera.</string>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>Use your microphone to speak with other players during a match.</string>
 	<key>UIApplicationSceneManifest</key>
